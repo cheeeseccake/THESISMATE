@@ -1,4 +1,4 @@
-import express from 'express';
+import express, { type Request, type Response } from 'express';
 import firebaseConfig from '../firebase-applet-config.json';
 import { createApiRouter, apiErrorHandler } from './app.ts';
 
@@ -27,4 +27,13 @@ app.use(express.json({ limit: '5mb' }));
 app.use('/api', createApiRouter());
 app.use(apiErrorHandler);
 
-export default app;
+export default function handler(req: Request, res: Response): void {
+  try {
+    app(req, res);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unexpected serverless handler failure.';
+    if (!res.headersSent) {
+      res.status(500).json({ error: message });
+    }
+  }
+}

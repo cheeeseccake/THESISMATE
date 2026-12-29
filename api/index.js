@@ -1,13 +1,25 @@
 // server/vercelEntry.ts
 import express3 from "express";
 
+// firebase-applet-config.json
+var firebase_applet_config_default = {
+  projectId: "ai-studio-applet-webapp-30689",
+  appId: "1:626027575421:web:e18f699153452b61fe5914",
+  apiKey: "AIzaSyCGUXKUA8ht4m9JChdZrPRA1EoMkugJzmY",
+  authDomain: "ai-studio-applet-webapp-30689.firebaseapp.com",
+  firestoreDatabaseId: "ai-studio-ec7d5597-70f7-4b96-87a1-f12e5258c093",
+  storageBucket: "ai-studio-applet-webapp-30689.firebasestorage.app",
+  messagingSenderId: "626027575421",
+  measurementId: "",
+  oAuthClientId: "626027575421-eodgg33t6ju5hf19ce8hcgto93h2phbc.apps.googleusercontent.com",
+  recaptchaSiteKey: ""
+};
+
 // server/app.ts
 import express2 from "express";
 import fs from "node:fs";
 import path2 from "node:path";
 import { fileURLToPath } from "node:url";
-import { initializeApp, getApps, getApp } from "firebase-admin/app";
-import { getAuth } from "firebase-admin/auth";
 
 // server/aiRoutes.ts
 import express from "express";
@@ -18,16 +30,21 @@ import { z } from "zod";
 import { GoogleGenAI } from "@google/genai";
 var GEMINI_MODEL = "gemini-helium";
 var cachedClient = null;
+var cachedApiKey = "";
+function sanitizeErrorText(text) {
+  return text.replace(/AIza[0-9A-Za-z_-]{10,}/g, "[redacted]").slice(0, 260);
+}
 function getGeminiClient() {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
-    throw new Error("GEMINI_API_KEY is not configured in server environment. Please configure it in Settings > Secrets.");
+    throw new Error("GEMINI_API_KEY is not configured in server environment. Add it in AI Studio Settings > Secrets (or Vercel Settings > Environment Variables, then redeploy).");
   }
-  if (!cachedClient) {
+  if (!cachedClient || cachedApiKey !== apiKey) {
     cachedClient = new GoogleGenAI({
       apiKey,
       httpOptions: { headers: { "User-Agent": "aistudio-build" } }
     });
+    cachedApiKey = apiKey;
   }
   return cachedClient;
 }
@@ -52,11 +69,18 @@ async function runStructuredJson(params) {
 }
 function formatGeminiHttpError(error) {
   const raw = error instanceof Error ? error.message : String(error);
+  const safeRaw = sanitizeErrorText(raw);
   const lower = raw.toLowerCase();
+  if (lower.includes("gemini_api_key is not configured")) {
+    return {
+      status: 503,
+      message: safeRaw
+    };
+  }
   if (lower.includes("api_key") || lower.includes("permission_denied") || lower.includes("403")) {
     return {
       status: 403,
-      message: "Gemini API key is missing or invalid. Please check your key in Settings > Secrets."
+      message: `Gemini API rejected the key or request (${safeRaw}). Check GEMINI_API_KEY in AI Studio Settings > Secrets or Vercel Environment Variables and redeploy.`
     };
   }
   if (lower.includes("resource_exhausted") || lower.includes("429") || lower.includes("quota")) {
@@ -68,18 +92,12 @@ function formatGeminiHttpError(error) {
   if (lower.includes("not_found") || lower.includes("404")) {
     return {
       status: 404,
-      message: "Configured Gemini model was not found. Please verify model availability."
-    };
-  }
-  if (lower.includes("gemini_api_key is not configured")) {
-    return {
-      status: 503,
-      message: "GEMINI_API_KEY is not configured. Please add it in Settings > Secrets."
+      message: `Configured Gemini model was not found (${safeRaw}). Please verify model availability for your API key.`
     };
   }
   return {
     status: 500,
-    message: raw.slice(0, 400) || "Unexpected error calling Gemini API."
+    message: safeRaw || "Unexpected error calling Gemini API."
   };
 }
 
@@ -1131,7 +1149,11 @@ function resolveFirebaseProjectId() {
   }
   throw new Error("Firebase projectId is not configured. Ensure firebase-applet-config.json is present or FIREBASE_PROJECT_ID is set.");
 }
-function getAdminAuth() {
+async function getAdminAuth() {
+  const [{ initializeApp, getApps, getApp }, { getAuth }] = await Promise.all([
+    import("firebase-admin/app"),
+    import("firebase-admin/auth")
+  ]);
   const adminApp = getApps().length ? getApp() : initializeApp({ projectId: resolveFirebaseProjectId() });
   return getAuth(adminApp);
 }
@@ -1148,7 +1170,7 @@ async function requireAuth(req, res, next) {
   }
   let adminAuth;
   try {
-    adminAuth = getAdminAuth();
+    adminAuth = await getAdminAuth();
   } catch (err) {
     const message = err instanceof Error ? err.message : "Firebase Admin initialization failed.";
     res.status(500).json({ error: message });
@@ -1179,6 +1201,9 @@ function apiErrorHandler(err, _req, res, _next) {
 }
 
 // server/vercelEntry.ts
+if (!process.env.FIREBASE_PROJECT_ID && firebase_applet_config_default?.projectId) {
+  process.env.FIREBASE_PROJECT_ID = firebase_applet_config_default.projectId;
+}
 var app = express3();
 app.use((req, _res, next) => {
   const contentType = req.headers["content-type"] || "";
@@ -1190,7 +1215,16 @@ app.use((req, _res, next) => {
 app.use(express3.json({ limit: "5mb" }));
 app.use("/api", createApiRouter());
 app.use(apiErrorHandler);
-var vercelEntry_default = app;
+function handler(req, res) {
+  try {
+    app(req, res);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Unexpected serverless handler failure.";
+    if (!res.headersSent) {
+      res.status(500).json({ error: message });
+    }
+  }
+}
 export {
-  vercelEntry_default as default
+  handler as default
 };

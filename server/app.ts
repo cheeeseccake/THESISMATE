@@ -2,8 +2,6 @@ import express, { type Request, type Response, type NextFunction } from 'express
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { initializeApp, getApps, getApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
 import aiRoutes from './aiRoutes.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -34,8 +32,12 @@ function resolveFirebaseProjectId(): string {
   throw new Error('Firebase projectId is not configured. Ensure firebase-applet-config.json is present or FIREBASE_PROJECT_ID is set.');
 }
 
-// Lazily initialize Firebase Admin strictly for verifying client ID tokens (requires no IAM role)
-function getAdminAuth() {
+// Lazily load and initialize Firebase Admin strictly for verifying client ID tokens (requires no IAM role)
+async function getAdminAuth() {
+  const [{ initializeApp, getApps, getApp }, { getAuth }] = await Promise.all([
+    import('firebase-admin/app'),
+    import('firebase-admin/auth'),
+  ]);
   const adminApp = getApps().length
     ? getApp()
     : initializeApp({ projectId: resolveFirebaseProjectId() });
@@ -58,7 +60,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
 
   let adminAuth;
   try {
-    adminAuth = getAdminAuth();
+    adminAuth = await getAdminAuth();
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Firebase Admin initialization failed.';
     res.status(500).json({ error: message });
