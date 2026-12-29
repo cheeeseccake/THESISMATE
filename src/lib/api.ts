@@ -22,7 +22,13 @@ export async function apiPostJson<T>(url: string, body: unknown): Promise<T> {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(typeof data?.error === 'string' ? data.error : `Request failed (${res.status})`);
+    if (typeof data?.error === 'string') {
+      throw new Error(data.error);
+    }
+    if (res.status === 404) {
+      throw new Error(`Upload/API endpoint not found (404) at ${url}. Ensure the backend API server or Vercel serverless function is deployed.`);
+    }
+    throw new Error(`Request failed (${res.status})`);
   }
   return data as T;
 }
@@ -37,7 +43,13 @@ export async function apiPostFormData<T>(url: string, formData: FormData): Promi
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(typeof data?.error === 'string' ? data.error : `Upload failed (${res.status})`);
+    if (typeof data?.error === 'string') {
+      throw new Error(data.error);
+    }
+    if (res.status === 404) {
+      throw new Error(`Upload endpoint not found (404) at ${url}. Ensure the backend API routes are deployed on this host.`);
+    }
+    throw new Error(`Upload failed (${res.status})`);
   }
   return data as T;
 }
