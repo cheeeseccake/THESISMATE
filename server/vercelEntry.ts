@@ -1,5 +1,11 @@
 import express from 'express';
+import firebaseConfig from '../firebase-applet-config.json';
 import { createApiRouter, apiErrorHandler } from './app.ts';
+
+// Ensure Firebase projectId is available in Vercel serverless bundles without relying on external JSON file copying
+if (!process.env.FIREBASE_PROJECT_ID && firebaseConfig?.projectId) {
+  process.env.FIREBASE_PROJECT_ID = firebaseConfig.projectId;
+}
 
 const app = express();
 

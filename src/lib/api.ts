@@ -9,7 +9,7 @@ async function getBearerHeader(): Promise<Record<string, string>> {
   return { Authorization: `Bearer ${token}` };
 }
 
-export async function apiPostJson<T>(url: string, body: unknown): Promise<T> {
+export async function apiPostJson<T>(url: string, body: unknown, _attempt = 0): Promise<T> {
   const authHeader = await getBearerHeader();
   const res = await fetch(url, {
     method: 'POST',
@@ -32,11 +32,19 @@ export async function apiPostJson<T>(url: string, body: unknown): Promise<T> {
     if (typeof data?.error === 'string') {
       throw new Error(data.error);
     }
+    // Retry once automatically when the preview proxy returns a transient non-JSON 502/503 during a server restart
+    if ((res.status === 502 || res.status === 503) && _attempt === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      return apiPostJson<T>(url, body, 1);
+    }
     if (res.status === 404) {
       throw new Error(`Upload/API endpoint not found (404) at ${url}. Ensure the backend API server or Vercel serverless function is deployed.`);
     }
     if (res.status === 413) {
       throw new Error('Request payload is too large for this host (HTTP 413). Try a smaller file or run on the full Node server.');
+    }
+    if (res.status === 502 || res.status === 503) {
+      throw new Error('The server was restarting or temporarily unreachable (502 Bad Gateway). Wait a few seconds and try again.');
     }
     if (res.status === 504) {
       throw new Error('AI analysis timed out on the server (HTTP 504). Please try again with a smaller document or excerpt.');

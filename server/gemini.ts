@@ -3,17 +3,23 @@ import { GoogleGenAI } from '@google/genai';
 export const GEMINI_MODEL = 'gemini-helium';
 
 let cachedClient: GoogleGenAI | null = null;
+let cachedApiKey = '';
+
+function sanitizeErrorText(text: string): string {
+  return text.replace(/AIza[0-9A-Za-z_-]{10,}/g, '[redacted]').slice(0, 260);
+}
 
 export function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured in server environment. Please configure it in Settings > Secrets.');
+    throw new Error('GEMINI_API_KEY is not configured in server environment. Add it in AI Studio Settings > Secrets (or Vercel Settings > Environment Variables, then redeploy).');
   }
-  if (!cachedClient) {
+  if (!cachedClient || cachedApiKey !== apiKey) {
     cachedClient = new GoogleGenAI({
       apiKey,
       httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
     });
+    cachedApiKey = apiKey;
   }
   return cachedClient;
 }
@@ -52,12 +58,19 @@ export async function runStructuredJson<T>(params: {
 
 export function formatGeminiHttpError(error: unknown): { status: number; message: string } {
   const raw = error instanceof Error ? error.message : String(error);
+  const safeRaw = sanitizeErrorText(raw);
   const lower = raw.toLowerCase();
 
+  if (lower.includes('gemini_api_key is not configured')) {
+    return {
+      status: 503,
+      message: safeRaw,
+    };
+  }
   if (lower.includes('api_key') || lower.includes('permission_denied') || lower.includes('403')) {
     return {
       status: 403,
-      message: 'Gemini API key is missing or invalid. Please check your key in Settings > Secrets.',
+      message: `Gemini API rejected the key or request (${safeRaw}). Check GEMINI_API_KEY in AI Studio Settings > Secrets or Vercel Environment Variables and redeploy.`,
     };
   }
   if (lower.includes('resource_exhausted') || lower.includes('429') || lower.includes('quota')) {
@@ -69,17 +82,11 @@ export function formatGeminiHttpError(error: unknown): { status: number; message
   if (lower.includes('not_found') || lower.includes('404')) {
     return {
       status: 404,
-      message: 'Configured Gemini model was not found. Please verify model availability.',
-    };
-  }
-  if (lower.includes('gemini_api_key is not configured')) {
-    return {
-      status: 503,
-      message: 'GEMINI_API_KEY is not configured. Please add it in Settings > Secrets.',
+      message: `Configured Gemini model was not found (${safeRaw}). Please verify model availability for your API key.`,
     };
   }
   return {
     status: 500,
-    message: raw.slice(0, 400) || 'Unexpected error calling Gemini API.',
+    message: safeRaw || 'Unexpected error calling Gemini API.',
   };
 }
