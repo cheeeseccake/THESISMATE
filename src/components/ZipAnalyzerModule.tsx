@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FileArchive, ShieldCheck, Trash2, Upload } from 'lucide-react';
-import { apiPostFormData } from '../lib/api';
+import { apiPostJson } from '../lib/api';
+import { inspectZipFileInBrowser, type ClientZipInspectionResult } from '../lib/zipClientInspector';
 import { createSubDoc, deleteSubDoc, formatTimestamp } from '../lib/firestoreService';
 import type { ResearchProject, SystemProfile } from '../types';
 import { Banner, EmptyState, PrimaryButton, SectionHeader, StatusText, getSeverityTone } from './ui/Primitives';
@@ -16,10 +17,22 @@ export function ZipAnalyzerModule({
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const [progressPct, setProgressPct] = useState(0);
   const [progressStage, setProgressStage] = useState('');
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [livePreview, setLivePreview] = useState<ClientZipInspectionResult | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [selectedId, setSelectedId] = useState<string>(systemProfiles[0]?.id ?? '');
+
+  useEffect(() => {
+    if (!busy) {
+      setElapsedSec(0);
+      return;
+    }
+    const id = window.setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [busy]);
 
   if (!project) {
     return (
@@ -42,18 +55,45 @@ export function ZipAnalyzerModule({
     setBusy(true);
     setError('');
     setNotice('');
-    setProgressStage('Uploading archive securely and inspecting file tree without executing code...');
+    setLivePreview(null);
+    setProgressPct(5);
+    setProgressStage('Reading archive locally without executing code...');
 
     try {
-      const formData = new FormData();
-      formData.append('file', file);
+      const inspection = await inspectZipFileInBrowser(file, (stage, pct) => {
+        setProgressStage(stage);
+        setProgressPct(pct);
+      });
 
-      const timer = window.setTimeout(() => {
-        setProgressStage('Extracting schemas, routes, auth logic, and building System Knowledge Profile...');
-      }, 2200);
+      if (inspection.fileCount === 0) {
+        throw new Error('The uploaded ZIP archive contains no readable project files.');
+      }
 
-      const result = await apiPostFormData<Omit<SystemProfile, 'id' | 'ownerId' | 'projectId'>>('/api/analyze/zip', formData);
-      window.clearTimeout(timer);
+      setLivePreview(inspection);
+      setProgressPct(80);
+      setProgressStage(
+        `Archive parsed locally (${inspection.fileCount.toLocaleString()} project files). Generating AI System Knowledge Profile...`,
+      );
+
+      const result = await apiPostJson<Omit<SystemProfile, 'id' | 'ownerId' | 'projectId'>>(
+        '/api/analyze/zip-evidence',
+        {
+          archiveName: inspection.archiveName.slice(0, 240),
+          fileCount: inspection.fileCount,
+          totalSizeBytes: inspection.totalSizeBytes,
+          skippedSecurityCount: inspection.skippedSecurityCount,
+          languages: inspection.languages,
+          configAndDeployFiles: inspection.configAndDeployFiles,
+          directorySample: inspection.directorySample,
+          dependencySnippets: inspection.dependencySnippets,
+          sqlAndSchemaSnippets: inspection.sqlAndSchemaSnippets,
+          routeAndControllerSnippets: inspection.routeAndControllerSnippets,
+          authAndRoleSnippets: inspection.authAndRoleSnippets,
+        },
+      );
+
+      setProgressPct(95);
+      setProgressStage('Saving System Knowledge Profile...');
 
       const saved = await createSubDoc<SystemProfile>(project.id, 'systemProfiles', 'sys', {
         archiveName: String(result.archiveName || file.name).slice(0, 240),
@@ -72,13 +112,16 @@ export function ZipAnalyzerModule({
         architectureNotes: String(result.architectureNotes ?? '').slice(0, 11500),
       });
 
+      setProgressPct(100);
       setSelectedId(saved.id);
-      setNotice(`Analyzed "${file.name}" (${result.fileCount} files inspected). System Knowledge Profile saved.`);
+      setLivePreview(null);
+      setNotice(`Analyzed "${file.name}" (${result.fileCount.toLocaleString()} project files inspected). System Knowledge Profile saved.`);
       await onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'ZIP analysis failed.');
     } finally {
       setBusy(false);
+      setProgressPct(0);
       setProgressStage('');
       if (inputRef.current) inputRef.current.value = '';
     }
@@ -88,7 +131,7 @@ export function ZipAnalyzerModule({
     <div className="space-y-6">
       <SectionHeader
         title="Large ZIP System Analyzer"
-        description="Inspects source code, dependencies, database schemas, API routes, roles, and workflows statically. Uploaded code is never executed."
+        description="Inspects source code locally in your browser (skipping node_modules, vendor, and binaries) before building a verified System Knowledge Profile. Uploaded code is never executed."
         actions={
           <>
             <input
@@ -112,18 +155,40 @@ export function ZipAnalyzerModule({
       {error && <Banner tone="error" message={error} onDismiss={() => setError('')} />}
       {notice && <Banner tone="success" message={notice} onDismiss={() => setNotice('')} />}
       {busy && (
-        <div className="bg-indigo-50/70 border border-indigo-200 rounded-xl p-5 flex items-center gap-3 text-sm text-indigo-900">
-          <FileArchive className="w-5 h-5 text-indigo-600 shrink-0" />
-          <div className="flex-1">
-            <div className="font-medium">Static archive inspection in progress</div>
-            <div className="text-xs text-indigo-700 mt-0.5">{progressStage}</div>
+        <div className="bg-indigo-50/70 border border-indigo-200 rounded-xl p-5 space-y-3 text-sm text-indigo-900">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <FileArchive className="w-5 h-5 text-indigo-600 shrink-0" />
+              <div className="min-w-0">
+                <div className="font-medium">Static archive inspection & analysis</div>
+                <div className="text-xs text-indigo-700 mt-0.5 truncate">{progressStage}</div>
+              </div>
+            </div>
+            <span className="text-xs font-medium text-indigo-700 tabular-nums shrink-0">
+              {progressPct}% · {elapsedSec}s
+            </span>
           </div>
+          <div className="w-full h-1.5 bg-indigo-100 rounded-full overflow-hidden">
+            <div
+              className="h-full bg-indigo-600 transition-all duration-300"
+              style={{ width: `${Math.max(5, progressPct)}%` }}
+            />
+          </div>
+          {livePreview && (
+            <div className="pt-2 border-t border-indigo-200/70 flex flex-wrap gap-x-5 gap-y-1 text-xs text-indigo-800 tabular-nums">
+              <span><strong>{livePreview.fileCount.toLocaleString()}</strong> source files found</span>
+              <span><strong>{livePreview.languages.slice(0, 4).map((l) => `${l.name} (${l.percentage}%)`).join(', ') || 'Scanning'}</strong></span>
+              <span><strong>{livePreview.detectedManifests.length}</strong> manifests</span>
+              <span><strong>{livePreview.sqlAndSchemaSnippets.length}</strong> schema files</span>
+              <span><strong>{livePreview.routeAndControllerSnippets.length}</strong> route files</span>
+            </div>
+          )}
         </div>
       )}
 
       <div className="flex items-center gap-2 text-xs text-slate-600">
         <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
-        <span>Safe static extraction · Path-traversal protection · Zero code execution</span>
+        <span>Fast local static extraction · Compact evidence upload · Zero code execution</span>
       </div>
 
       {!activeProfile ? (

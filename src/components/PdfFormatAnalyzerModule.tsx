@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FileCheck2, Plus, Trash2, Upload } from 'lucide-react';
 import { apiPostFormData } from '../lib/api';
 import { createSubDoc, deleteSubDoc, formatTimestamp } from '../lib/firestoreService';
@@ -18,9 +18,21 @@ export function PdfFormatAnalyzerModule({
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const [uploadPct, setUploadPct] = useState(0);
+  const [stageText, setStageText] = useState('');
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [selectedId, setSelectedId] = useState<string>(formatProfiles[0]?.id ?? '');
+
+  useEffect(() => {
+    if (!busy) {
+      setElapsedSec(0);
+      return;
+    }
+    const id = window.setInterval(() => setElapsedSec((s) => s + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [busy]);
 
   if (!project) {
     return (
@@ -41,6 +53,8 @@ export function PdfFormatAnalyzerModule({
     }
 
     setBusy(true);
+    setUploadPct(0);
+    setStageText(`Uploading ${file.name}...`);
     setError('');
     setNotice('');
 
@@ -57,7 +71,21 @@ export function PdfFormatAnalyzerModule({
       const res = await apiPostFormData<Omit<FormatProfile, 'id' | 'ownerId' | 'projectId'> & { extractedSummary?: string }>(
         '/api/analyze/pdf',
         fd,
+        {
+          onUploadProgress: (pct, loaded, total) => {
+            setUploadPct(pct);
+            const lMb = (loaded / (1024 * 1024)).toFixed(1);
+            const tMb = (total / (1024 * 1024)).toFixed(1);
+            setStageText(`Uploading PDF (${lMb} / ${tMb} MB)...`);
+          },
+          onUploadComplete: () => {
+            setUploadPct(100);
+            setStageText('Upload complete — extracting layout rules & running OCR (typically 15–45s for multi-page PDFs)...');
+          },
+        },
       );
+
+      setStageText('Saving Formatting Profile...');
 
       const saved = await createSubDoc<FormatProfile>(project.id, 'formatProfiles', 'fmt', {
         sourceFileName: String(res.sourceFileName || file.name).slice(0, 240),
@@ -89,6 +117,8 @@ export function PdfFormatAnalyzerModule({
       setError(err instanceof Error ? err.message : 'PDF format analysis failed.');
     } finally {
       setBusy(false);
+      setUploadPct(0);
+      setStageText('');
       if (fileRef.current) fileRef.current.value = '';
     }
   }
@@ -154,7 +184,7 @@ export function PdfFormatAnalyzerModule({
             />
             <PrimaryButton onClick={() => fileRef.current?.click()} disabled={busy}>
               <Upload className="w-4 h-4" />
-              {busy ? 'Reading PDF / OCR...' : 'Upload PDF guide'}
+              {busy ? (uploadPct < 100 ? `Uploading ${uploadPct}%...` : 'Analyzing PDF...') : 'Upload PDF guide'}
             </PrimaryButton>
           </>
         }
@@ -163,9 +193,27 @@ export function PdfFormatAnalyzerModule({
       {error && <Banner tone="error" message={error} onDismiss={() => setError('')} />}
       {notice && <Banner tone="success" message={notice} onDismiss={() => setNotice('')} />}
       {busy && (
-        <div className="bg-indigo-50/70 border border-indigo-200 rounded-xl p-5 flex items-center gap-3 text-sm text-indigo-900">
-          <FileCheck2 className="w-5 h-5 text-indigo-600 shrink-0" />
-          <span>Analyzing PDF layout, typography, citation specs, and running OCR if scanned...</span>
+        <div className="bg-indigo-50/70 border border-indigo-200 rounded-xl p-5 space-y-3 text-sm text-indigo-900">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <FileCheck2 className="w-5 h-5 text-indigo-600 shrink-0" />
+              <div className="min-w-0">
+                <div className="font-medium">
+                  {uploadPct < 100 ? 'Uploading PDF guide' : 'PDF uploaded — AI analysis in progress'}
+                </div>
+                <div className="text-xs text-indigo-700 mt-0.5 truncate">{stageText}</div>
+              </div>
+            </div>
+            <span className="text-xs font-medium text-indigo-700 tabular-nums shrink-0">
+              {uploadPct}% · {elapsedSec}s
+            </span>
+          </div>
+          <div className="w-full h-1.5 bg-indigo-100 rounded-full overflow-hidden">
+            <div
+              className="h-full bg-indigo-600 transition-all duration-300"
+              style={{ width: `${Math.max(4, uploadPct)}%` }}
+            />
+          </div>
         </div>
       )}
 

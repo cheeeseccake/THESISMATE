@@ -204,7 +204,181 @@ router.post('/ai/style-analyze', async (req: Request, res: Response) => {
   }
 });
 
-// 3. Large ZIP System Analyzer (safe static inspection + Gemini System Knowledge Profile)
+// Shared helper to build a factual System Knowledge Profile from static evidence
+async function buildSystemProfileFromEvidence(params: {
+  archiveName: string;
+  fileCount: number;
+  totalSizeBytes: number;
+  skippedSecurityCount: number;
+  languages: { name: string; files: number; percentage: number }[];
+  configAndDeployFiles: string[];
+  directorySample: string[];
+  dependencySnippets: string[];
+  sqlAndSchemaSnippets: string[];
+  routeAndControllerSnippets: string[];
+  authAndRoleSnippets: string[];
+}) {
+  const evidencePayload = [
+    `ARCHIVE: ${params.archiveName}`,
+    `FILES COUNTED: ${params.fileCount}`,
+    `TOTAL SIZE (approx bytes): ${params.totalSizeBytes}`,
+    `SKIPPED UNSAFE PATHS: ${params.skippedSecurityCount}`,
+    `LANGUAGES: ${JSON.stringify(params.languages)}`,
+    `DEPLOY/CONFIG FILES: ${params.configAndDeployFiles.join(', ') || 'None detected'}`,
+    `DIRECTORY SAMPLE:\n${params.directorySample.slice(0, 120).join('\n')}`,
+    `DEPENDENCY MANIFESTS:\n${params.dependencySnippets.join('\n\n') || 'None'}`,
+    `DATABASE/SCHEMA FILES:\n${params.sqlAndSchemaSnippets.join('\n\n') || 'None'}`,
+    `ROUTES/API/CONTROLLER FILES:\n${params.routeAndControllerSnippets.join('\n\n') || 'None'}`,
+    `AUTH/ROLE/SECURITY FILES:\n${params.authAndRoleSnippets.join('\n\n') || 'None'}`,
+  ].join('\n\n---\n\n');
+
+  const aiProfile = await runStructuredJson<{
+    frameworks: string[];
+    dependencies: string[];
+    modules: { name: string; purpose: string; evidencePath: string }[];
+    databaseTables: { name: string; columnsSummary: string; relationships: string; evidencePath: string }[];
+    apiEndpoints: { method: string; path: string; purpose: string; evidencePath: string }[];
+    authSummary: string;
+    rolesSummary: string;
+    workflows: { name: string; steps: string; evidencePath: string }[];
+    features: { name: string; status: string; evidence: string; filePath: string }[];
+    architectureNotes: string;
+  }>({
+    systemInstruction: `You are a Principal Software Architect building a factual System Knowledge Profile from static source-code inspection.
+CRITICAL RULES:
+- Base EVERY finding strictly on the actual file paths, manifests, SQL definitions, routes, and code excerpts supplied.
+- NEVER invent tables, endpoints, frameworks, or features that do not appear in the evidence.
+- Classify every detected feature status strictly as one of: "Implemented", "Partially Implemented", "Planned", "Unverified", "Not Found".
+- Always cite real relative file paths from the archive in evidencePath / filePath.`,
+    input: evidencePayload.slice(0, 65000),
+    schema: {
+      type: 'object',
+      properties: {
+        frameworks: { type: 'array', items: { type: 'string' } },
+        dependencies: { type: 'array', items: { type: 'string' } },
+        modules: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              purpose: { type: 'string' },
+              evidencePath: { type: 'string' },
+            },
+            required: ['name', 'purpose', 'evidencePath'],
+          },
+        },
+        databaseTables: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              columnsSummary: { type: 'string' },
+              relationships: { type: 'string' },
+              evidencePath: { type: 'string' },
+            },
+            required: ['name', 'columnsSummary', 'relationships', 'evidencePath'],
+          },
+        },
+        apiEndpoints: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              method: { type: 'string' },
+              path: { type: 'string' },
+              purpose: { type: 'string' },
+              evidencePath: { type: 'string' },
+            },
+            required: ['method', 'path', 'purpose', 'evidencePath'],
+          },
+        },
+        authSummary: { type: 'string' },
+        rolesSummary: { type: 'string' },
+        workflows: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              steps: { type: 'string' },
+              evidencePath: { type: 'string' },
+            },
+            required: ['name', 'steps', 'evidencePath'],
+          },
+        },
+        features: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              status: { type: 'string' },
+              evidence: { type: 'string' },
+              filePath: { type: 'string' },
+            },
+            required: ['name', 'status', 'evidence', 'filePath'],
+          },
+        },
+        architectureNotes: { type: 'string' },
+      },
+      required: [
+        'frameworks',
+        'dependencies',
+        'modules',
+        'databaseTables',
+        'apiEndpoints',
+        'authSummary',
+        'rolesSummary',
+        'workflows',
+        'features',
+        'architectureNotes',
+      ],
+    },
+  });
+
+  return {
+    archiveName: params.archiveName,
+    fileCount: params.fileCount,
+    totalSizeBytes: params.totalSizeBytes,
+    languages: params.languages,
+    ...aiProfile,
+  };
+}
+
+// 3a. Fast ZIP evidence analyzer (accepts compact client-inspected JSON evidence; skips uploading raw ZIP/node_modules)
+router.post('/analyze/zip-evidence', async (req: Request, res: Response) => {
+  const schema = z.object({
+    archiveName: z.string().min(1).max(240),
+    fileCount: z.number().int().min(1),
+    totalSizeBytes: z.number().min(0),
+    skippedSecurityCount: z.number().int().min(0).default(0),
+    languages: z.array(z.object({ name: z.string().max(80), files: z.number().int().min(0), percentage: z.number().min(0).max(100) })).max(30),
+    configAndDeployFiles: z.array(z.string().max(300)).max(40).default([]),
+    directorySample: z.array(z.string().max(300)).max(200).default([]),
+    dependencySnippets: z.array(z.string().max(4000)).max(15).default([]),
+    sqlAndSchemaSnippets: z.array(z.string().max(4000)).max(20).default([]),
+    routeAndControllerSnippets: z.array(z.string().max(4000)).max(20).default([]),
+    authAndRoleSnippets: z.array(z.string().max(4000)).max(15).default([]),
+  });
+
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid ZIP evidence payload.', details: parsed.error.flatten() });
+    return;
+  }
+
+  try {
+    const profile = await buildSystemProfileFromEvidence(parsed.data);
+    res.json(profile);
+  } catch (error) {
+    const mapped = formatGeminiHttpError(error);
+    res.status(mapped.status).json({ error: mapped.message });
+  }
+});
+
+// 3b. Large ZIP System Analyzer (safe static inspection + Gemini System Knowledge Profile)
 router.post('/analyze/zip', (req: Request, res: Response) => {
   zipUpload.single('file')(req, res, async (uploadErr) => {
     if (uploadErr) {
@@ -225,133 +399,21 @@ router.post('/analyze/zip', (req: Request, res: Response) => {
         return;
       }
 
-      const evidencePayload = [
-        `ARCHIVE: ${file.originalname}`,
-        `FILES COUNTED: ${inspection.fileCount}`,
-        `TOTAL SIZE (approx bytes): ${inspection.totalSizeBytes}`,
-        `SKIPPED UNSAFE PATHS: ${inspection.skippedSecurityCount}`,
-        `LANGUAGES: ${JSON.stringify(inspection.languages)}`,
-        `DEPLOY/CONFIG FILES: ${inspection.configAndDeployFiles.join(', ') || 'None detected'}`,
-        `DIRECTORY SAMPLE:\n${inspection.directorySample.slice(0, 120).join('\n')}`,
-        `DEPENDENCY MANIFESTS:\n${inspection.dependencySnippets.join('\n\n') || 'None'}`,
-        `DATABASE/SCHEMA FILES:\n${inspection.sqlAndSchemaSnippets.join('\n\n') || 'None'}`,
-        `ROUTES/API/CONTROLLER FILES:\n${inspection.routeAndControllerSnippets.join('\n\n') || 'None'}`,
-        `AUTH/ROLE/SECURITY FILES:\n${inspection.authAndRoleSnippets.join('\n\n') || 'None'}`,
-      ].join('\n\n---\n\n');
-
-      const aiProfile = await runStructuredJson<{
-        frameworks: string[];
-        dependencies: string[];
-        modules: { name: string; purpose: string; evidencePath: string }[];
-        databaseTables: { name: string; columnsSummary: string; relationships: string; evidencePath: string }[];
-        apiEndpoints: { method: string; path: string; purpose: string; evidencePath: string }[];
-        authSummary: string;
-        rolesSummary: string;
-        workflows: { name: string; steps: string; evidencePath: string }[];
-        features: { name: string; status: string; evidence: string; filePath: string }[];
-        architectureNotes: string;
-      }>({
-        systemInstruction: `You are a Principal Software Architect building a factual System Knowledge Profile from static source-code inspection.
-CRITICAL RULES:
-- Base EVERY finding strictly on the actual file paths, manifests, SQL definitions, routes, and code excerpts supplied.
-- NEVER invent tables, endpoints, frameworks, or features that do not appear in the evidence.
-- Classify every detected feature status strictly as one of: "Implemented", "Partially Implemented", "Planned", "Unverified", "Not Found".
-- Always cite real relative file paths from the archive in evidencePath / filePath.`,
-        input: evidencePayload.slice(0, 85000),
-        schema: {
-          type: 'object',
-          properties: {
-            frameworks: { type: 'array', items: { type: 'string' } },
-            dependencies: { type: 'array', items: { type: 'string' } },
-            modules: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  name: { type: 'string' },
-                  purpose: { type: 'string' },
-                  evidencePath: { type: 'string' },
-                },
-                required: ['name', 'purpose', 'evidencePath'],
-              },
-            },
-            databaseTables: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  name: { type: 'string' },
-                  columnsSummary: { type: 'string' },
-                  relationships: { type: 'string' },
-                  evidencePath: { type: 'string' },
-                },
-                required: ['name', 'columnsSummary', 'relationships', 'evidencePath'],
-              },
-            },
-            apiEndpoints: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  method: { type: 'string' },
-                  path: { type: 'string' },
-                  purpose: { type: 'string' },
-                  evidencePath: { type: 'string' },
-                },
-                required: ['method', 'path', 'purpose', 'evidencePath'],
-              },
-            },
-            authSummary: { type: 'string' },
-            rolesSummary: { type: 'string' },
-            workflows: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  name: { type: 'string' },
-                  steps: { type: 'string' },
-                  evidencePath: { type: 'string' },
-                },
-                required: ['name', 'steps', 'evidencePath'],
-              },
-            },
-            features: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  name: { type: 'string' },
-                  status: { type: 'string' },
-                  evidence: { type: 'string' },
-                  filePath: { type: 'string' },
-                },
-                required: ['name', 'status', 'evidence', 'filePath'],
-              },
-            },
-            architectureNotes: { type: 'string' },
-          },
-          required: [
-            'frameworks',
-            'dependencies',
-            'modules',
-            'databaseTables',
-            'apiEndpoints',
-            'authSummary',
-            'rolesSummary',
-            'workflows',
-            'features',
-            'architectureNotes',
-          ],
-        },
-      });
-
-      res.json({
+      const profile = await buildSystemProfileFromEvidence({
         archiveName: file.originalname,
         fileCount: inspection.fileCount,
         totalSizeBytes: inspection.totalSizeBytes,
+        skippedSecurityCount: inspection.skippedSecurityCount,
         languages: inspection.languages,
-        ...aiProfile,
+        configAndDeployFiles: inspection.configAndDeployFiles,
+        directorySample: inspection.directorySample,
+        dependencySnippets: inspection.dependencySnippets,
+        sqlAndSchemaSnippets: inspection.sqlAndSchemaSnippets,
+        routeAndControllerSnippets: inspection.routeAndControllerSnippets,
+        authAndRoleSnippets: inspection.authAndRoleSnippets,
       });
+
+      res.json(profile);
     } catch (error) {
       const mapped = formatGeminiHttpError(error);
       res.status(mapped.status).json({ error: mapped.message });

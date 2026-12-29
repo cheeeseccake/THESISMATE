@@ -101,6 +101,11 @@ export async function inspectZipBuffer(buffer: Buffer): Promise<ZipInspectionRes
   const configAndDeployFiles: string[] = [];
   const directorySample: string[] = [];
 
+  const manifestTargets: { entry: JSZip.JSZipObject; path: string; approxSize: number }[] = [];
+  const schemaTargets: { entry: JSZip.JSZipObject; path: string; approxSize: number }[] = [];
+  const routeTargets: { entry: JSZip.JSZipObject; path: string; approxSize: number }[] = [];
+  const authTargets: { entry: JSZip.JSZipObject; path: string; approxSize: number }[] = [];
+
   for (const entry of entries) {
     if (entry.dir) continue;
     if (!isSafeRelativePath(entry.name)) {
@@ -190,36 +195,51 @@ export async function inspectZipBuffer(buffer: Buffer): Promise<ZipInspectionRes
       detectedManifests.push(cleanPath);
     }
 
-    const needsContent =
-      (isManifest && dependencySnippets.length < 10) ||
-      (isSchemaOrSql && sqlAndSchemaSnippets.length < 18) ||
-      (isRouteOrController && routeAndControllerSnippets.length < 18) ||
-      (isAuthOrRole && authAndRoleSnippets.length < 12);
-
-    if (needsContent && approxSize <= MAX_SINGLE_FILE_READ_BYTES) {
-      try {
-        const text = await entry.async('string');
-        if (text.includes('\0')) continue; // skip binary masquerading as text
-        if (approxSize === 0) {
-          totalSizeBytes += Buffer.byteLength(text, 'utf8');
-        }
-        const trimmed = truncateText(text, isManifest ? 2200 : 1800);
-        const formatted = `FILE: ${cleanPath}\n${trimmed}`;
-
-        if (isManifest && dependencySnippets.length < 10) {
-          dependencySnippets.push(formatted);
-        } else if (isSchemaOrSql && sqlAndSchemaSnippets.length < 18) {
-          sqlAndSchemaSnippets.push(formatted);
-        } else if (isRouteOrController && routeAndControllerSnippets.length < 18) {
-          routeAndControllerSnippets.push(formatted);
-        } else if (isAuthOrRole && authAndRoleSnippets.length < 12) {
-          authAndRoleSnippets.push(formatted);
-        }
-      } catch {
-        // Ignore unreadable/encrypted individual entries safely
+    if (approxSize <= MAX_SINGLE_FILE_READ_BYTES) {
+      if (isManifest && manifestTargets.length < 10) {
+        manifestTargets.push({ entry, path: cleanPath, approxSize });
+      } else if (isSchemaOrSql && schemaTargets.length < 18) {
+        schemaTargets.push({ entry, path: cleanPath, approxSize });
+      } else if (isRouteOrController && routeTargets.length < 18) {
+        routeTargets.push({ entry, path: cleanPath, approxSize });
+      } else if (isAuthOrRole && authTargets.length < 12) {
+        authTargets.push({ entry, path: cleanPath, approxSize });
       }
     }
   }
+
+  const readGroup = async (
+    items: { entry: JSZip.JSZipObject; path: string; approxSize: number }[],
+    maxLen: number,
+  ): Promise<string[]> => {
+    const results = await Promise.all(
+      items.map(async ({ entry, path: cleanPath, approxSize }) => {
+        try {
+          const text = await entry.async('string');
+          if (text.includes('\0')) return null;
+          if (approxSize === 0) {
+            totalSizeBytes += Buffer.byteLength(text, 'utf8');
+          }
+          return `FILE: ${cleanPath}\n${truncateText(text, maxLen)}`;
+        } catch {
+          return null;
+        }
+      }),
+    );
+    return results.filter((item): item is string => item !== null);
+  };
+
+  const [mSnips, sSnips, rSnips, aSnips] = await Promise.all([
+    readGroup(manifestTargets, 2200),
+    readGroup(schemaTargets, 1800),
+    readGroup(routeTargets, 1800),
+    readGroup(authTargets, 1600),
+  ]);
+
+  dependencySnippets.push(...mSnips);
+  sqlAndSchemaSnippets.push(...sSnips);
+  routeAndControllerSnippets.push(...rSnips);
+  authAndRoleSnippets.push(...aSnips);
 
   const totalLangFiles = Array.from(langCounts.values()).reduce((sum, n) => sum + n, 0) || 1;
   const languages = Array.from(langCounts.entries())
