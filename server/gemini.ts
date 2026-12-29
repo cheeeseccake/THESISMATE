@@ -25,6 +25,7 @@ export async function runStructuredJson<T>(params: {
     | Array<
         | { type: 'text'; text: string }
         | { type: 'document'; mime_type: string; data: string }
+        | { type: 'image'; mime_type: string; data: string }
       >;
   schema: Record<string, unknown>;
 }): Promise<T> {

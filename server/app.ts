@@ -13,6 +13,9 @@ function resolveFirebaseProjectId(): string {
   if (process.env.FIREBASE_PROJECT_ID) {
     return process.env.FIREBASE_PROJECT_ID;
   }
+  if (process.env.VITE_FIREBASE_PROJECT_ID) {
+    return process.env.VITE_FIREBASE_PROJECT_ID;
+  }
 
   const candidates = [
     path.resolve(__dirname, '../firebase-applet-config.json'),
@@ -31,11 +34,13 @@ function resolveFirebaseProjectId(): string {
   throw new Error('Firebase projectId is not configured. Ensure firebase-applet-config.json is present or FIREBASE_PROJECT_ID is set.');
 }
 
-// Initialize Firebase Admin strictly for verifying client ID tokens (requires no IAM role)
-const adminApp = getApps().length
-  ? getApp()
-  : initializeApp({ projectId: resolveFirebaseProjectId() });
-const adminAuth = getAuth(adminApp);
+// Lazily initialize Firebase Admin strictly for verifying client ID tokens (requires no IAM role)
+function getAdminAuth() {
+  const adminApp = getApps().length
+    ? getApp()
+    : initializeApp({ projectId: resolveFirebaseProjectId() });
+  return getAuth(adminApp);
+}
 
 // Require verified Firebase ID token on all protected /api/* routes
 export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -48,6 +53,15 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
   const token = header.slice('Bearer '.length).trim();
   if (!token) {
     res.status(401).json({ error: 'Missing authentication token.' });
+    return;
+  }
+
+  let adminAuth;
+  try {
+    adminAuth = getAdminAuth();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Firebase Admin initialization failed.';
+    res.status(500).json({ error: message });
     return;
   }
 

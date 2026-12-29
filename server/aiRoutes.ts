@@ -421,7 +421,190 @@ router.post('/analyze/zip', (req: Request, res: Response) => {
   });
 });
 
-// 4. PDF Format Reference Analyzer (native PDF + scanned OCR via Gemini multimodal document input)
+// Shared helper for PDF formatting profile extraction (supports native PDFs and compact browser-extracted PDF evidence)
+async function analyzeFormatProfileInput(
+  sourceFileName: string,
+  inputBlocks: Array<
+    | { type: 'text'; text: string }
+    | { type: 'document'; mime_type: string; data: string }
+    | { type: 'image'; mime_type: string; data: string }
+  >,
+) {
+  const result = await runStructuredJson<{
+    isScannedOcr: boolean;
+    paperSize: string;
+    margins: string;
+    fontFamily: string;
+    fontSize: string;
+    lineSpacing: string;
+    paragraphSpacing: string;
+    indentation: string;
+    headingRules: string;
+    chapterTitleRules: string;
+    pageNumbering: string;
+    headersFooters: string;
+    captionRules: string;
+    citationStyle: string;
+    referenceRules: string;
+    preliminaryPages: string;
+    appendices: string;
+    uncertainRules: string[];
+    discrepancies: {
+      location: string;
+      actualFormatting: string;
+      requiredFormatting: string;
+      severity: string;
+      suggestedCorrection: string;
+    }[];
+    extractedSummary: string;
+  }>({
+    systemInstruction: `You are an Academic Thesis Formatting Compliance Analyzer.
+Read the uploaded PDF document or extracted PDF text, geometry measurements, and page preview images visually and textually (including scanned pages via OCR if applicable).
+CRITICAL RULES:
+- NEVER assume or invent formatting rules that are not explicitly stated or visually verifiable in the supplied PDF evidence.
+- If a rule is not clearly specified or is ambiguous in the PDF, write "Not specified in uploaded reference" and list it in uncertainRules so the researcher can review it.
+- If a manuscript excerpt is provided, compare it strictly against the verified requirements from the PDF and list any real discrepancies.`,
+    input: inputBlocks,
+    schema: {
+      type: 'object',
+      properties: {
+        isScannedOcr: { type: 'boolean' },
+        paperSize: { type: 'string' },
+        margins: { type: 'string' },
+        fontFamily: { type: 'string' },
+        fontSize: { type: 'string' },
+        lineSpacing: { type: 'string' },
+        paragraphSpacing: { type: 'string' },
+        indentation: { type: 'string' },
+        headingRules: { type: 'string' },
+        chapterTitleRules: { type: 'string' },
+        pageNumbering: { type: 'string' },
+        headersFooters: { type: 'string' },
+        captionRules: { type: 'string' },
+        citationStyle: { type: 'string' },
+        referenceRules: { type: 'string' },
+        preliminaryPages: { type: 'string' },
+        appendices: { type: 'string' },
+        uncertainRules: { type: 'array', items: { type: 'string' } },
+        discrepancies: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              location: { type: 'string' },
+              actualFormatting: { type: 'string' },
+              requiredFormatting: { type: 'string' },
+              severity: { type: 'string' },
+              suggestedCorrection: { type: 'string' },
+            },
+            required: ['location', 'actualFormatting', 'requiredFormatting', 'severity', 'suggestedCorrection'],
+          },
+        },
+        extractedSummary: { type: 'string' },
+      },
+      required: [
+        'isScannedOcr',
+        'paperSize',
+        'margins',
+        'fontFamily',
+        'fontSize',
+        'lineSpacing',
+        'paragraphSpacing',
+        'indentation',
+        'headingRules',
+        'chapterTitleRules',
+        'pageNumbering',
+        'headersFooters',
+        'captionRules',
+        'citationStyle',
+        'referenceRules',
+        'preliminaryPages',
+        'appendices',
+        'uncertainRules',
+        'discrepancies',
+        'extractedSummary',
+      ],
+    },
+  });
+
+  return {
+    sourceFileName,
+    ...result,
+  };
+}
+
+// 4a. Fast / large-PDF format analyzer (accepts compact client-extracted PDF geometry, fonts, text, and JPEG previews)
+router.post('/analyze/pdf-evidence', async (req: Request, res: Response) => {
+  const schema = z.object({
+    sourceFileName: z.string().min(1).max(240),
+    pageCount: z.number().int().min(1),
+    fileSizeBytes: z.number().min(0).optional(),
+    paperSizeGuess: z.string().max(300).optional(),
+    marginEstimates: z.string().max(600).optional(),
+    detectedFonts: z.array(z.string().max(200)).max(30).default([]),
+    isLikelyScanned: z.boolean().default(false),
+    extractedText: z.string().max(40000).default(''),
+    pageImages: z
+      .array(
+        z.object({
+          pageNumber: z.number().int().min(1),
+          mimeType: z.enum(['image/jpeg', 'image/png']),
+          data: z.string().min(10).max(2_200_000),
+        }),
+      )
+      .max(8)
+      .default([]),
+    manuscriptExcerpt: z.string().max(15000).default(''),
+  });
+
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid PDF evidence payload.', details: parsed.error.flatten() });
+    return;
+  }
+
+  const d = parsed.data;
+  const inputBlocks: Array<
+    | { type: 'text'; text: string }
+    | { type: 'document'; mime_type: string; data: string }
+    | { type: 'image'; mime_type: string; data: string }
+  > = [];
+
+  for (const img of d.pageImages) {
+    inputBlocks.push({
+      type: 'image',
+      mime_type: img.mimeType,
+      data: img.data,
+    });
+  }
+
+  inputBlocks.push({
+    type: 'text',
+    text: [
+      `SOURCE PDF: ${d.sourceFileName} (${d.pageCount} pages)`,
+      `MEASURED PAPER SIZE: ${d.paperSizeGuess || 'Not measured'}`,
+      `MEASURED MARGINS: ${d.marginEstimates || 'Not measured'}`,
+      `DETECTED FONTS: ${d.detectedFonts.join('; ') || 'None embedded / scanned PDF'}`,
+      `LIKELY SCANNED PDF: ${d.isLikelyScanned ? 'Yes (use attached page preview images for OCR)' : 'No (native text PDF)'}`,
+      d.pageImages.length > 0 ? `ATTACHED VISUAL PREVIEW PAGES: ${d.pageImages.map((i) => i.pageNumber).join(', ')}` : 'NO PREVIEW IMAGES ATTACHED',
+      `EXTRACTED TEXT SAMPLE:\n${d.extractedText || '[No embedded text layer detected — rely on preview images]'}`,
+      d.manuscriptExcerpt
+        ? `CURRENT MANUSCRIPT TEXT EXCERPT FOR COMPARISON:\n${d.manuscriptExcerpt}`
+        : 'No manuscript excerpt was attached for comparison yet; keep discrepancies empty unless visible inside the sample itself.',
+      'Extract a reusable Project Formatting Profile following all instructions.',
+    ].join('\n\n'),
+  });
+
+  try {
+    const profile = await analyzeFormatProfileInput(d.sourceFileName, inputBlocks);
+    res.json(profile);
+  } catch (error) {
+    const mapped = formatGeminiHttpError(error);
+    res.status(mapped.status).json({ error: mapped.message });
+  }
+});
+
+// 4b. PDF Format Reference Analyzer (native PDF + scanned OCR via Gemini multimodal document input)
 router.post('/analyze/pdf', (req: Request, res: Response) => {
   pdfUpload.single('file')(req, res, async (uploadErr) => {
     if (uploadErr) {
@@ -441,122 +624,23 @@ router.post('/analyze/pdf', (req: Request, res: Response) => {
 
     try {
       const base64Data = file.buffer.toString('base64');
-
-      const result = await runStructuredJson<{
-        isScannedOcr: boolean;
-        paperSize: string;
-        margins: string;
-        fontFamily: string;
-        fontSize: string;
-        lineSpacing: string;
-        paragraphSpacing: string;
-        indentation: string;
-        headingRules: string;
-        chapterTitleRules: string;
-        pageNumbering: string;
-        headersFooters: string;
-        captionRules: string;
-        citationStyle: string;
-        referenceRules: string;
-        preliminaryPages: string;
-        appendices: string;
-        uncertainRules: string[];
-        discrepancies: {
-          location: string;
-          actualFormatting: string;
-          requiredFormatting: string;
-          severity: string;
-          suggestedCorrection: string;
-        }[];
-        extractedSummary: string;
-      }>({
-        systemInstruction: `You are an Academic Thesis Formatting Compliance Analyzer.
-Read the uploaded PDF document visually and textually (including scanned pages via OCR if applicable).
-CRITICAL RULES:
-- NEVER assume or invent formatting rules that are not explicitly stated or visually verifiable in the uploaded PDF.
-- If a rule is not clearly specified or is ambiguous in the PDF, write "Not specified in uploaded reference" and list it in uncertainRules so the researcher can review it.
-- If a manuscript excerpt is provided, compare it strictly against the verified requirements from the PDF and list any real discrepancies.`,
-        input: [
-          {
-            type: 'document',
-            mime_type: 'application/pdf',
-            data: base64Data,
-          },
-          {
-            type: 'text',
-            text: `Analyze this uploaded academic formatting guide or sample manuscript PDF (${file.originalname}). Extract a reusable Project Formatting Profile.${
-              manuscriptExcerpt
-                ? `\n\nCompare against this current manuscript text excerpt:\n${manuscriptExcerpt}`
-                : '\n\nNo manuscript excerpt was attached for comparison yet; keep discrepancies empty unless visible inside the sample itself.'
-            }`,
-          },
-        ],
-        schema: {
-          type: 'object',
-          properties: {
-            isScannedOcr: { type: 'boolean' },
-            paperSize: { type: 'string' },
-            margins: { type: 'string' },
-            fontFamily: { type: 'string' },
-            fontSize: { type: 'string' },
-            lineSpacing: { type: 'string' },
-            paragraphSpacing: { type: 'string' },
-            indentation: { type: 'string' },
-            headingRules: { type: 'string' },
-            chapterTitleRules: { type: 'string' },
-            pageNumbering: { type: 'string' },
-            headersFooters: { type: 'string' },
-            captionRules: { type: 'string' },
-            citationStyle: { type: 'string' },
-            referenceRules: { type: 'string' },
-            preliminaryPages: { type: 'string' },
-            appendices: { type: 'string' },
-            uncertainRules: { type: 'array', items: { type: 'string' } },
-            discrepancies: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  location: { type: 'string' },
-                  actualFormatting: { type: 'string' },
-                  requiredFormatting: { type: 'string' },
-                  severity: { type: 'string' },
-                  suggestedCorrection: { type: 'string' },
-                },
-                required: ['location', 'actualFormatting', 'requiredFormatting', 'severity', 'suggestedCorrection'],
-              },
-            },
-            extractedSummary: { type: 'string' },
-          },
-          required: [
-            'isScannedOcr',
-            'paperSize',
-            'margins',
-            'fontFamily',
-            'fontSize',
-            'lineSpacing',
-            'paragraphSpacing',
-            'indentation',
-            'headingRules',
-            'chapterTitleRules',
-            'pageNumbering',
-            'headersFooters',
-            'captionRules',
-            'citationStyle',
-            'referenceRules',
-            'preliminaryPages',
-            'appendices',
-            'uncertainRules',
-            'discrepancies',
-            'extractedSummary',
-          ],
+      const profile = await analyzeFormatProfileInput(file.originalname, [
+        {
+          type: 'document',
+          mime_type: 'application/pdf',
+          data: base64Data,
         },
-      });
+        {
+          type: 'text',
+          text: `Analyze this uploaded academic formatting guide or sample manuscript PDF (${file.originalname}). Extract a reusable Project Formatting Profile.${
+            manuscriptExcerpt
+              ? `\n\nCompare against this current manuscript text excerpt:\n${manuscriptExcerpt}`
+              : '\n\nNo manuscript excerpt was attached for comparison yet; keep discrepancies empty unless visible inside the sample itself.'
+          }`,
+        },
+      ]);
 
-      res.json({
-        sourceFileName: file.originalname,
-        ...result,
-      });
+      res.json(profile);
     } catch (error) {
       const mapped = formatGeminiHttpError(error);
       res.status(mapped.status).json({ error: mapped.message });

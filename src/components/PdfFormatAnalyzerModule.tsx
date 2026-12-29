@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { FileCheck2, Plus, Trash2, Upload } from 'lucide-react';
-import { apiPostFormData } from '../lib/api';
+import { apiPostFormData, apiPostJson } from '../lib/api';
+import { inspectPdfFileInBrowser, type PdfEvidencePayload } from '../lib/pdfClientInspector';
 import { createSubDoc, deleteSubDoc, formatTimestamp } from '../lib/firestoreService';
 import type { Chapter, FormatDiscrepancy, FormatProfile, ResearchProject } from '../types';
 import { Banner, EmptyState, PrimaryButton, SectionHeader, StatusText, getSeverityTone } from './ui/Primitives';
+
+const LARGE_PDF_CLIENT_EXTRACT_BYTES = 2.5 * 1024 * 1024;
 
 export function PdfFormatAnalyzerModule({
   project,
@@ -21,6 +24,7 @@ export function PdfFormatAnalyzerModule({
   const [uploadPct, setUploadPct] = useState(0);
   const [stageText, setStageText] = useState('');
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [livePreview, setLivePreview] = useState<Pick<PdfEvidencePayload, 'pageCount' | 'paperSizeGuess' | 'detectedFonts' | 'isLikelyScanned'> | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [selectedId, setSelectedId] = useState<string>(formatProfiles[0]?.id ?? '');
@@ -45,6 +49,31 @@ export function PdfFormatAnalyzerModule({
 
   const active = formatProfiles.find((f) => f.id === selectedId) ?? formatProfiles[0] ?? null;
 
+  async function analyzeViaCompactEvidence(file: File, manuscriptExcerpt: string) {
+    const evidence = await inspectPdfFileInBrowser(file, (stage, pct) => {
+      setStageText(stage);
+      setUploadPct(pct);
+    });
+    setLivePreview({
+      pageCount: evidence.pageCount,
+      paperSizeGuess: evidence.paperSizeGuess,
+      detectedFonts: evidence.detectedFonts,
+      isLikelyScanned: evidence.isLikelyScanned,
+    });
+    setUploadPct(85);
+    setStageText(
+      `Extracted ${evidence.pageCount} pages locally (${evidence.pageImages.length} preview image${evidence.pageImages.length === 1 ? '' : 's'}). Analyzing formatting rules...`,
+    );
+
+    return apiPostJson<Omit<FormatProfile, 'id' | 'ownerId' | 'projectId'> & { extractedSummary?: string }>(
+      '/api/analyze/pdf-evidence',
+      {
+        ...evidence,
+        manuscriptExcerpt,
+      },
+    );
+  }
+
   async function handleUpload(file: File): Promise<void> {
     if (!project) return;
     if (!file.name.toLowerCase().endsWith('.pdf')) {
@@ -54,7 +83,8 @@ export function PdfFormatAnalyzerModule({
 
     setBusy(true);
     setUploadPct(0);
-    setStageText(`Uploading ${file.name}...`);
+    setLivePreview(null);
+    setStageText(`Preparing ${file.name}...`);
     setError('');
     setNotice('');
 
@@ -64,27 +94,42 @@ export function PdfFormatAnalyzerModule({
         .map((c) => `${c.code}: ${c.title}\n${(c.plainText || '').slice(0, 2000)}`)
         .join('\n\n');
 
-      const fd = new FormData();
-      fd.append('file', file);
-      fd.append('manuscriptExcerpt', manuscriptExcerpt);
+      let res: Omit<FormatProfile, 'id' | 'ownerId' | 'projectId'> & { extractedSummary?: string };
 
-      const res = await apiPostFormData<Omit<FormatProfile, 'id' | 'ownerId' | 'projectId'> & { extractedSummary?: string }>(
-        '/api/analyze/pdf',
-        fd,
-        {
-          onUploadProgress: (pct, loaded, total) => {
-            setUploadPct(pct);
-            const lMb = (loaded / (1024 * 1024)).toFixed(1);
-            const tMb = (total / (1024 * 1024)).toFixed(1);
-            setStageText(`Uploading PDF (${lMb} / ${tMb} MB)...`);
-          },
-          onUploadComplete: () => {
-            setUploadPct(100);
-            setStageText('Upload complete — extracting layout rules & running OCR (typically 15–45s for multi-page PDFs)...');
-          },
-        },
-      );
+      if (file.size > LARGE_PDF_CLIENT_EXTRACT_BYTES) {
+        res = await analyzeViaCompactEvidence(file, manuscriptExcerpt);
+      } else {
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('manuscriptExcerpt', manuscriptExcerpt);
+        try {
+          res = await apiPostFormData<Omit<FormatProfile, 'id' | 'ownerId' | 'projectId'> & { extractedSummary?: string }>(
+            '/api/analyze/pdf',
+            fd,
+            {
+              onUploadProgress: (pct, loaded, total) => {
+                setUploadPct(pct);
+                const lMb = (loaded / (1024 * 1024)).toFixed(1);
+                const tMb = (total / (1024 * 1024)).toFixed(1);
+                setStageText(`Uploading PDF (${lMb} / ${tMb} MB)...`);
+              },
+              onUploadComplete: () => {
+                setUploadPct(100);
+                setStageText('Upload complete — extracting layout rules & running OCR (typically 15–45s for multi-page PDFs)...');
+              },
+            },
+          );
+        } catch (uploadErr) {
+          const msg = uploadErr instanceof Error ? uploadErr.message : '';
+          if (msg.includes('413')) {
+            res = await analyzeViaCompactEvidence(file, manuscriptExcerpt);
+          } else {
+            throw uploadErr;
+          }
+        }
+      }
 
+      setUploadPct(96);
       setStageText('Saving Formatting Profile...');
 
       const saved = await createSubDoc<FormatProfile>(project.id, 'formatProfiles', 'fmt', {
@@ -119,6 +164,7 @@ export function PdfFormatAnalyzerModule({
       setBusy(false);
       setUploadPct(0);
       setStageText('');
+      setLivePreview(null);
       if (fileRef.current) fileRef.current.value = '';
     }
   }
@@ -214,6 +260,14 @@ export function PdfFormatAnalyzerModule({
               style={{ width: `${Math.max(4, uploadPct)}%` }}
             />
           </div>
+          {livePreview && (
+            <div className="pt-2 border-t border-indigo-200/70 flex flex-wrap gap-x-5 gap-y-1 text-xs text-indigo-800 tabular-nums">
+              <span><strong>{livePreview.pageCount}</strong> pages</span>
+              <span><strong>{livePreview.paperSizeGuess}</strong></span>
+              <span><strong>{livePreview.detectedFonts.length}</strong> font styles detected</span>
+              <span>{livePreview.isLikelyScanned ? 'Scanned PDF (OCR previews attached)' : 'Native text PDF'}</span>
+            </div>
+          )}
         </div>
       )}
 

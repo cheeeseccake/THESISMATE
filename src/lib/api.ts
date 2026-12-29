@@ -20,7 +20,14 @@ export async function apiPostJson<T>(url: string, body: unknown): Promise<T> {
     body: JSON.stringify(body),
   });
 
-  const data = await res.json().catch(() => ({}));
+  const rawText = await res.text().catch(() => '');
+  let data: { error?: unknown } = {};
+  try {
+    data = JSON.parse(rawText || '{}') as { error?: unknown };
+  } catch {
+    data = {};
+  }
+
   if (!res.ok) {
     if (typeof data?.error === 'string') {
       throw new Error(data.error);
@@ -34,7 +41,8 @@ export async function apiPostJson<T>(url: string, body: unknown): Promise<T> {
     if (res.status === 504) {
       throw new Error('AI analysis timed out on the server (HTTP 504). Please try again with a smaller document or excerpt.');
     }
-    throw new Error(`Request failed (${res.status})`);
+    const snippet = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180);
+    throw new Error(snippet ? `Request failed (${res.status}): ${snippet}` : `Request failed (${res.status})`);
   }
   return data as T;
 }
