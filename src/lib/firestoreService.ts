@@ -71,20 +71,29 @@ export async function ensureUserProfile(
 ): Promise<UserProfile> {
   const uid = requireUid();
   const path = `users/${uid}`;
+  const ref = doc(db, 'users', uid);
+
+  let snap;
   try {
-    const ref = doc(db, 'users', uid);
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
-      return snap.data() as UserProfile;
-    }
-    const profile: UserProfile = {
-      ownerId: uid,
-      email: email.slice(0, 200),
-      displayName: (displayName || email.split('@')[0] || 'Researcher').slice(0, 120),
-      institution: '',
-      department: '',
-      defaultCitationStyle: 'APA 7',
-    };
+    snap = await getDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  if (snap.exists()) {
+    return snap.data() as UserProfile;
+  }
+
+  const profile: UserProfile = {
+    ownerId: uid,
+    email: email.slice(0, 200),
+    displayName: (displayName || email.split('@')[0] || 'Researcher').slice(0, 120),
+    institution: '',
+    department: '',
+    defaultCitationStyle: 'APA 7',
+  };
+
+  try {
     await setDoc(ref, {
       ...profile,
       createdAt: serverTimestamp(),
@@ -92,7 +101,7 @@ export async function ensureUserProfile(
     });
     return profile;
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
 

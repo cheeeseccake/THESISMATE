@@ -13,7 +13,7 @@ service cloud.firestore {
     }
 
     function isValidId(id) {
-      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
     }
 
     function incoming() {
@@ -120,7 +120,7 @@ service cloud.firestore {
         && isStringBounded(data.name, 1, 240)
         && data.category in ['Formatting Guide', 'Sample Manuscript', 'Literature PDF', 'Testing Evidence', 'Research Notes', 'Other']
         && isStringBounded(data.fileType, 1, 60)
-        && data.fileSize is number && data.fileSize >= 0 && data.fileSize <= 200000000
+        && data.fileSize is number && data.fileSize >= 0
         && isStringBounded(data.extractedSummary, 0, 20000)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -132,8 +132,8 @@ service cloud.firestore {
         && data.ownerId == request.auth.uid
         && data.projectId == projectId
         && isStringBounded(data.archiveName, 1, 240)
-        && data.fileCount is number && data.fileCount >= 0 && data.fileCount <= 500000
-        && data.totalSizeBytes is number && data.totalSizeBytes >= 0 && data.totalSizeBytes <= 2000000000
+        && data.fileCount is number && data.fileCount >= 0
+        && data.totalSizeBytes is number && data.totalSizeBytes >= 0
         && isOptionalList(data, 'languages', 60)
         && isOptionalList(data, 'frameworks', 60)
         && isOptionalList(data, 'dependencies', 150)

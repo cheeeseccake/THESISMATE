@@ -38,10 +38,6 @@ export function ZipAnalyzerModule({
       setError('Please select a valid .zip archive.');
       return;
     }
-    if (file.size > 50 * 1024 * 1024) {
-      setError('Archive exceeds the 50 MB upload cap.');
-      return;
-    }
 
     setBusy(true);
     setError('');
@@ -127,7 +123,7 @@ export function ZipAnalyzerModule({
 
       <div className="flex items-center gap-2 text-xs text-slate-600">
         <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
-        <span>Safe static extraction · Path-traversal protection · Zip-bomb limits (max 50 MB upload / 250 MB uncompressed) · Zero code execution</span>
+        <span>Safe static extraction · Path-traversal protection · Zero code execution</span>
       </div>
 
       {!activeProfile ? (

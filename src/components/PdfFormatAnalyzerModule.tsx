@@ -39,10 +39,6 @@ export function PdfFormatAnalyzerModule({
       setError('Only PDF files are accepted.');
       return;
     }
-    if (file.size > 20 * 1024 * 1024) {
-      setError('PDF exceeds the 20 MB upload cap.');
-      return;
-    }
 
     setBusy(true);
     setError('');

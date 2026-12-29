@@ -15,9 +15,7 @@ export interface ZipInspectionResult {
   skippedSecurityCount: number;
 }
 
-const MAX_ENTRIES = 12000;
-const MAX_TOTAL_UNCOMPRESSED_BYTES = 250 * 1024 * 1024; // 250 MB safety cap against zip bombs
-const MAX_SINGLE_FILE_READ_BYTES = 180 * 1024; // 180 KB per inspected text file
+const MAX_SINGLE_FILE_READ_BYTES = 180 * 1024; // 180 KB per inspected text file snippet
 
 const IGNORED_DIRS = [
   'node_modules/',
@@ -91,10 +89,6 @@ export async function inspectZipBuffer(buffer: Buffer): Promise<ZipInspectionRes
   const zip = await JSZip.loadAsync(buffer, { checkCRC32: false });
   const entries = Object.values(zip.files);
 
-  if (entries.length > MAX_ENTRIES) {
-    throw new Error(`Archive contains ${entries.length} entries, exceeding the ${MAX_ENTRIES}-entry safety limit.`);
-  }
-
   let fileCount = 0;
   let totalSizeBytes = 0;
   let skippedSecurityCount = 0;
@@ -122,9 +116,6 @@ export async function inspectZipBuffer(buffer: Buffer): Promise<ZipInspectionRes
     const approxSize = (entry as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0;
     if (approxSize > 0) {
       totalSizeBytes += approxSize;
-      if (totalSizeBytes > MAX_TOTAL_UNCOMPRESSED_BYTES) {
-        throw new Error('Archive exceeds the 250 MB uncompressed safety limit.');
-      }
     }
 
     if (directorySample.length < 180) {

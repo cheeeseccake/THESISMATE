@@ -8,7 +8,6 @@ const router = express.Router();
 
 const zipUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 50 * 1024 * 1024 }, // 50 MB max ZIP upload
   fileFilter: (_req, file, cb) => {
     const ok =
       file.originalname.toLowerCase().endsWith('.zip') ||
@@ -24,7 +23,6 @@ const zipUpload = multer({
 
 const pdfUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 20 * 1024 * 1024 }, // 20 MB max PDF upload
   fileFilter: (_req, file, cb) => {
     const ok =
       file.originalname.toLowerCase().endsWith('.pdf') ||

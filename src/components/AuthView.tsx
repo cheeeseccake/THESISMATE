@@ -14,8 +14,20 @@ export function AuthView() {
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Sign-in was canceled or failed.';
-      setError(msg.replace('Firebase: ', ''));
+      const code = (err as { code?: string })?.code ?? '';
+      if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        setError(
+          `This domain (${host}) is not yet authorized for Firebase sign-in. Open Firebase Console > Authentication > Settings > Authorized domains and add "${host}".`,
+        );
+      } else if (code === 'auth/popup-closed-by-user') {
+        setError('Sign-in popup was closed before finishing. Please try again.');
+      } else if (code === 'auth/popup-blocked') {
+        setError('Your browser blocked the sign-in popup. Please allow popups for this site and try again.');
+      } else {
+        const msg = err instanceof Error ? err.message : 'Sign-in was canceled or failed.';
+        setError(msg.replace('Firebase: ', ''));
+      }
     } finally {
       setLoading(false);
     }
