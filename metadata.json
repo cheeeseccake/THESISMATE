@@ -1,0 +1,6 @@
+{
+  "name": "THESISMATE AI",
+  "description": "AI-powered academic manuscript development, system-code verification, PDF formatting analysis, writing style studio, and thesis defense preparation workspace.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

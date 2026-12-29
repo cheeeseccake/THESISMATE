@@ -1,0 +1,374 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated researcher profile isolated to the owning user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "institution": { "type": "string", "maxLength": 200 },
+        "department": { "type": "string", "maxLength": 160 },
+        "defaultCitationStyle": { "type": "string", "enum": ["APA 7", "IEEE", "MLA", "Chicago", "Custom"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "email", "displayName", "institution", "department", "defaultCitationStyle", "createdAt", "updatedAt"]
+    },
+    "ResearchProject": {
+      "title": "ResearchProject",
+      "description": "Isolated academic thesis or capstone research project.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 240 },
+        "subtitle": { "type": "string", "maxLength": 320 },
+        "researchType": { "type": "string", "enum": ["Capstone Project", "Undergraduate Thesis", "Master's Thesis", "Dissertation", "Technical Paper"] },
+        "degreeProgram": { "type": "string", "maxLength": 160 },
+        "institution": { "type": "string", "maxLength": 200 },
+        "adviser": { "type": "string", "maxLength": 160 },
+        "academicYear": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["Drafting", "Under Review", "Revision", "Defense Ready", "Completed"] },
+        "citationStyle": { "type": "string", "enum": ["APA 7", "IEEE", "MLA", "Chicago", "Custom"] },
+        "customCitationNote": { "type": "string", "maxLength": 400 },
+        "defaultWritingProfileId": { "type": "string", "maxLength": 128 },
+        "abstract": { "type": "string", "maxLength": 6000 },
+        "problemStatement": { "type": "string", "maxLength": 4000 },
+        "objectives": { "type": "string", "maxLength": 4000 },
+        "scopeAndLimitations": { "type": "string", "maxLength": 4000 },
+        "targetWordCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "researchType", "degreeProgram", "institution", "status", "citationStyle", "createdAt", "updatedAt"]
+    },
+    "Chapter": {
+      "title": "Chapter",
+      "description": "Manuscript chapter document with TipTap HTML and plain text.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "order": { "type": "number" },
+        "code": { "type": "string", "maxLength": 40 },
+        "title": { "type": "string", "maxLength": 200 },
+        "contentHtml": { "type": "string", "maxLength": 350000 },
+        "plainText": { "type": "string", "maxLength": 250000 },
+        "wordCount": { "type": "number" },
+        "writingProfileOverrideId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["Not Started", "Drafting", "For Review", "Approved"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "projectId", "order", "code", "title", "contentHtml", "plainText", "wordCount", "status", "createdAt", "updatedAt"]
+    },
+    "Revision": {
+      "title": "Revision",
+      "description": "Historical snapshot of a chapter for version comparison and restore.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "chapterId": { "type": "string", "maxLength": 128 },
+        "chapterTitle": { "type": "string", "maxLength": 200 },
+        "label": { "type": "string", "maxLength": 160 },
+        "contentHtml": { "type": "string", "maxLength": 350000 },
+        "wordCount": { "type": "number" },
+        "authorName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "projectId", "chapterId", "chapterTitle", "label", "contentHtml", "wordCount", "authorName", "createdAt"]
+    },
+    "LibraryDocument": {
+      "title": "LibraryDocument",
+      "description": "Project-isolated reference document metadata and extracted preview text.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 240 },
+        "category": { "type": "string", "enum": ["Formatting Guide", "Sample Manuscript", "Literature PDF", "Testing Evidence", "Research Notes", "Other"] },
+        "fileType": { "type": "string", "maxLength": 60 },
+        "fileSize": { "type": "number" },
+        "extractedSummary": { "type": "string", "maxLength": 20000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "projectId", "name", "category", "fileType", "fileSize", "extractedSummary", "createdAt", "updatedAt"]
+    },
+    "SystemProfile": {
+      "title": "SystemProfile",
+      "description": "System Knowledge Profile generated from a safely inspected ZIP source archive.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "archiveName": { "type": "string", "maxLength": 240 },
+        "fileCount": { "type": "number" },
+        "totalSizeBytes": { "type": "number" },
+        "languages": { "type": "array" },
+        "frameworks": { "type": "array" },
+        "dependencies": { "type": "array" },
+        "modules": { "type": "array" },
+        "databaseTables": { "type": "array" },
+        "apiEndpoints": { "type": "array" },
+        "authSummary": { "type": "string", "maxLength": 8000 },
+        "rolesSummary": { "type": "string", "maxLength": 8000 },
+        "workflows": { "type": "array" },
+        "features": { "type": "array" },
+        "architectureNotes": { "type": "string", "maxLength": 12000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "projectId", "archiveName", "fileCount", "totalSizeBytes", "createdAt", "updatedAt"]
+    },
+    "FormatProfile": {
+      "title": "FormatProfile",
+      "description": "Project Formatting Profile extracted from uploaded PDF formatting guides.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "sourceFileName": { "type": "string", "maxLength": 240 },
+        "isScannedOcr": { "type": "boolean" },
+        "paperSize": { "type": "string", "maxLength": 160 },
+        "margins": { "type": "string", "maxLength": 400 },
+        "fontFamily": { "type": "string", "maxLength": 200 },
+        "fontSize": { "type": "string", "maxLength": 160 },
+        "lineSpacing": { "type": "string", "maxLength": 160 },
+        "paragraphSpacing": { "type": "string", "maxLength": 240 },
+        "indentation": { "type": "string", "maxLength": 240 },
+        "headingRules": { "type": "string", "maxLength": 2000 },
+        "chapterTitleRules": { "type": "string", "maxLength": 2000 },
+        "pageNumbering": { "type": "string", "maxLength": 1000 },
+        "headersFooters": { "type": "string", "maxLength": 1000 },
+        "captionRules": { "type": "string", "maxLength": 1000 },
+        "citationStyle": { "type": "string", "maxLength": 400 },
+        "referenceRules": { "type": "string", "maxLength": 1500 },
+        "preliminaryPages": { "type": "string", "maxLength": 1500 },
+        "appendices": { "type": "string", "maxLength": 1500 },
+        "uncertainRules": { "type": "array" },
+        "discrepancies": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "projectId", "sourceFileName", "isScannedOcr", "createdAt", "updatedAt"]
+    },
+    "ConsistencyCheck": {
+      "title": "ConsistencyCheck",
+      "description": "Manuscript vs. system architecture consistency analysis.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 6000 },
+        "chapterScores": { "type": "array" },
+        "findings": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "projectId", "summary", "chapterScores", "findings", "createdAt", "updatedAt"]
+    },
+    "EvaluationSnapshot": {
+      "title": "EvaluationSnapshot",
+      "description": "Evidence-backed 10-dimension manuscript evaluation snapshot.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "overallScore": { "type": "number" },
+        "scores": { "type": "array" },
+        "evidenceSummary": { "type": "string", "maxLength": 6000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "projectId", "overallScore", "scores", "evidenceSummary", "createdAt", "updatedAt"]
+    },
+    "WritingProfile": {
+      "title": "WritingProfile",
+      "description": "Custom reusable academic writing style profile.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "baseStyle": { "type": "string", "enum": ["Natural Writing", "High School Level", "College Level", "Avoid Jargon", "Simple English"] },
+        "formality": { "type": "string", "enum": ["Casual", "Balanced", "Formal"] },
+        "sentenceLength": { "type": "string", "enum": ["Short", "Balanced", "Detailed"] },
+        "vocabularyComplexity": { "type": "string", "enum": ["Basic", "Moderate", "Advanced"] },
+        "technicalTerminology": { "type": "string", "enum": ["Avoid", "Explain", "Allow"] },
+        "paragraphLength": { "type": "string", "enum": ["Short", "Medium", "Long"] },
+        "perspective": { "type": "string", "enum": ["First-person plural", "Third-person", "Neutral"] },
+        "notes": { "type": "string", "maxLength": 800 },
+        "isDefault": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "projectId", "name", "baseStyle", "formality", "sentenceLength", "vocabularyComplexity", "technicalTerminology", "paragraphLength", "perspective", "isDefault", "createdAt", "updatedAt"]
+    },
+    "AiSuggestion": {
+      "title": "AiSuggestion",
+      "description": "Reviewable AI writing assistant suggestion requiring explicit user approval.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "chapterId": { "type": "string", "maxLength": 128 },
+        "chapterTitle": { "type": "string", "maxLength": 200 },
+        "operation": { "type": "string", "maxLength": 80 },
+        "styleName": { "type": "string", "maxLength": 120 },
+        "originalText": { "type": "string", "maxLength": 40000 },
+        "suggestedText": { "type": "string", "maxLength": 40000 },
+        "explanation": { "type": "string", "maxLength": 6000 },
+        "status": { "type": "string", "enum": ["Pending Review", "Approved", "Rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "projectId", "operation", "styleName", "originalText", "suggestedText", "explanation", "status", "createdAt", "updatedAt"]
+    },
+    "DefenseSession": {
+      "title": "DefenseSession",
+      "description": "Interactive AI thesis defense simulation transcript and evaluations.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "panelistRole": { "type": "string", "enum": ["General Panelist", "Technical Panelist", "Research Methodology Panelist", "Database and Architecture Panelist", "System Analyst Panelist", "Critical Examiner"] },
+        "focusTopic": { "type": "string", "maxLength": 200 },
+        "messages": { "type": "array" },
+        "averageScore": { "type": "number" },
+        "status": { "type": "string", "enum": ["Active", "Completed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "projectId", "panelistRole", "focusTopic", "messages", "averageScore", "status", "createdAt", "updatedAt"]
+    },
+    "FigurePrompt": {
+      "title": "FigurePrompt",
+      "description": "Saved figure and diagram prompt with Mermaid and PlantUML sources.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "figureNumber": { "type": "string", "maxLength": 40 },
+        "title": { "type": "string", "maxLength": 200 },
+        "diagramType": { "type": "string", "maxLength": 80 },
+        "placement": { "type": "string", "maxLength": 200 },
+        "promptText": { "type": "string", "maxLength": 20000 },
+        "mermaidSource": { "type": "string", "maxLength": 20000 },
+        "plantUmlSource": { "type": "string", "maxLength": 20000 },
+        "components": { "type": "string", "maxLength": 6000 },
+        "visualStyle": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "projectId", "figureNumber", "title", "diagramType", "placement", "promptText", "mermaidSource", "plantUmlSource", "createdAt", "updatedAt"]
+    },
+    "ImprovementTask": {
+      "title": "ImprovementTask",
+      "description": "Tracked manuscript improvement item linked to findings or formatting issues.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 240 },
+        "description": { "type": "string", "maxLength": 4000 },
+        "chapter": { "type": "string", "maxLength": 100 },
+        "category": { "type": "string", "maxLength": 80 },
+        "severity": { "type": "string", "enum": ["Low", "Medium", "High", "Critical"] },
+        "status": { "type": "string", "enum": ["Pending", "In Progress", "For Review", "Resolved", "Verified"] },
+        "sourceModule": { "type": "string", "maxLength": 100 },
+        "evidence": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "projectId", "title", "chapter", "category", "severity", "status", "sourceModule", "createdAt", "updatedAt"]
+    },
+    "CitationReference": {
+      "title": "CitationReference",
+      "description": "Bibliographic citation record supporting APA 7, IEEE, MLA, Chicago, and Custom formats.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["Journal Article", "Book", "Conference Paper", "Thesis", "Website", "Report", "Standard"] },
+        "title": { "type": "string", "maxLength": 400 },
+        "authors": { "type": "string", "maxLength": 500 },
+        "year": { "type": "string", "maxLength": 20 },
+        "source": { "type": "string", "maxLength": 300 },
+        "volume": { "type": "string", "maxLength": 40 },
+        "issue": { "type": "string", "maxLength": 40 },
+        "pages": { "type": "string", "maxLength": 60 },
+        "doi": { "type": "string", "maxLength": 180 },
+        "url": { "type": "string", "maxLength": 500 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "projectId", "type", "title", "authors", "year", "source", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile document strictly owned by userId."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/ResearchProject" },
+      "description": "Research project root document enforcing user isolation."
+    },
+    "/projects/{projectId}/chapters/{chapterId}": {
+      "schema": { "$ref": "#/entities/Chapter" },
+      "description": "Manuscript chapters for a project."
+    },
+    "/projects/{projectId}/revisions/{revisionId}": {
+      "schema": { "$ref": "#/entities/Revision" },
+      "description": "Version history snapshots for chapters."
+    },
+    "/projects/{projectId}/documents/{docId}": {
+      "schema": { "$ref": "#/entities/LibraryDocument" },
+      "description": "Document library items scoped to a project."
+    },
+    "/projects/{projectId}/systemProfiles/{profileId}": {
+      "schema": { "$ref": "#/entities/SystemProfile" },
+      "description": "System Knowledge Profiles from ZIP source code analysis."
+    },
+    "/projects/{projectId}/formatProfiles/{profileId}": {
+      "schema": { "$ref": "#/entities/FormatProfile" },
+      "description": "PDF formatting guide profiles and compliance discrepancies."
+    },
+    "/projects/{projectId}/consistencyChecks/{checkId}": {
+      "schema": { "$ref": "#/entities/ConsistencyCheck" },
+      "description": "Consistency checker results comparing manuscript against code and references."
+    },
+    "/projects/{projectId}/evaluations/{evalId}": {
+      "schema": { "$ref": "#/entities/EvaluationSnapshot" },
+      "description": "10-dimension manuscript evaluation history."
+    },
+    "/projects/{projectId}/writingProfiles/{profileId}": {
+      "schema": { "$ref": "#/entities/WritingProfile" },
+      "description": "Custom writing style profiles."
+    },
+    "/projects/{projectId}/aiSuggestions/{suggestionId}": {
+      "schema": { "$ref": "#/entities/AiSuggestion" },
+      "description": "Reviewable AI writing assistant suggestions."
+    },
+    "/projects/{projectId}/defenseSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/DefenseSession" },
+      "description": "AI defense simulator sessions."
+    },
+    "/projects/{projectId}/figurePrompts/{promptId}": {
+      "schema": { "$ref": "#/entities/FigurePrompt" },
+      "description": "Saved figure and diagram prompts with Mermaid/PlantUML."
+    },
+    "/projects/{projectId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/ImprovementTask" },
+      "description": "Improvement tracker items."
+    },
+    "/projects/{projectId}/references/{refId}": {
+      "schema": { "$ref": "#/entities/CitationReference" },
+      "description": "Bibliographic references and citations."
+    }
+  }
+}

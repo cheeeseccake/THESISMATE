@@ -1,0 +1,527 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isStringBounded(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalList(data, key, maxSize) {
+      return !(key in data) || (data[key] is list && data[key].size() <= maxSize);
+    }
+
+    function ownsProject(projectId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/projects/$(projectId)) &&
+        get(/databases/$(database)/documents/projects/$(projectId)).data.ownerId == request.auth.uid;
+    }
+
+    // Validation Blueprints
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['ownerId', 'email', 'displayName', 'institution', 'department', 'defaultCitationStyle', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'email', 'displayName', 'institution', 'department', 'defaultCitationStyle', 'createdAt', 'updatedAt'])
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isStringBounded(data.email, 3, 200)
+        && isStringBounded(data.displayName, 1, 120)
+        && isStringBounded(data.institution, 0, 200)
+        && isStringBounded(data.department, 0, 160)
+        && data.defaultCitationStyle in ['APA 7', 'IEEE', 'MLA', 'Chicago', 'Custom']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll(['ownerId', 'title', 'researchType', 'degreeProgram', 'institution', 'status', 'citationStyle', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'title', 'subtitle', 'researchType', 'degreeProgram', 'institution', 'adviser', 'academicYear', 'status', 'citationStyle', 'customCitationNote', 'defaultWritingProfileId', 'abstract', 'problemStatement', 'objectives', 'scopeAndLimitations', 'targetWordCount', 'createdAt', 'updatedAt'])
+        && data.ownerId == request.auth.uid
+        && isStringBounded(data.title, 2, 240)
+        && isOptionalString(data, 'subtitle', 320)
+        && data.researchType in ['Capstone Project', 'Undergraduate Thesis', "Master's Thesis", 'Dissertation', 'Technical Paper']
+        && isStringBounded(data.degreeProgram, 0, 160)
+        && isStringBounded(data.institution, 0, 200)
+        && isOptionalString(data, 'adviser', 160)
+        && isOptionalString(data, 'academicYear', 40)
+        && data.status in ['Drafting', 'Under Review', 'Revision', 'Defense Ready', 'Completed']
+        && data.citationStyle in ['APA 7', 'IEEE', 'MLA', 'Chicago', 'Custom']
+        && isOptionalString(data, 'customCitationNote', 400)
+        && isOptionalString(data, 'defaultWritingProfileId', 128)
+        && isOptionalString(data, 'abstract', 6000)
+        && isOptionalString(data, 'problemStatement', 4000)
+        && isOptionalString(data, 'objectives', 4000)
+        && isOptionalString(data, 'scopeAndLimitations', 4000)
+        && (!('targetWordCount' in data) || (data.targetWordCount is number && data.targetWordCount >= 0 && data.targetWordCount <= 500000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChapter(data, projectId) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'order', 'code', 'title', 'contentHtml', 'plainText', 'wordCount', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'order', 'code', 'title', 'contentHtml', 'plainText', 'wordCount', 'writingProfileOverrideId', 'status', 'createdAt', 'updatedAt'])
+        && data.ownerId == request.auth.uid
+        && data.projectId == projectId
+        && data.order is number && data.order >= 0 && data.order <= 50
+        && isStringBounded(data.code, 1, 40)
+        && isStringBounded(data.title, 1, 200)
+        && isStringBounded(data.contentHtml, 0, 350000)
+        && isStringBounded(data.plainText, 0, 250000)
+        && data.wordCount is number && data.wordCount >= 0 && data.wordCount <= 500000
+        && isOptionalString(data, 'writingProfileOverrideId', 128)
+        && data.status in ['Not Started', 'Drafting', 'For Review', 'Approved']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRevision(data, projectId) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'chapterId', 'chapterTitle', 'label', 'contentHtml', 'wordCount', 'authorName', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'chapterId', 'chapterTitle', 'label', 'contentHtml', 'wordCount', 'authorName', 'createdAt'])
+        && data.ownerId == request.auth.uid
+        && data.projectId == projectId
+        && isValidId(data.chapterId)
+        && isStringBounded(data.chapterTitle, 1, 200)
+        && isStringBounded(data.label, 1, 160)
+        && isStringBounded(data.contentHtml, 0, 350000)
+        && data.wordCount is number && data.wordCount >= 0 && data.wordCount <= 500000
+        && isStringBounded(data.authorName, 1, 120)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDocument(data, projectId) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'name', 'category', 'fileType', 'fileSize', 'extractedSummary', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'name', 'category', 'fileType', 'fileSize', 'extractedSummary', 'createdAt', 'updatedAt'])
+        && data.ownerId == request.auth.uid
+        && data.projectId == projectId
+        && isStringBounded(data.name, 1, 240)
+        && data.category in ['Formatting Guide', 'Sample Manuscript', 'Literature PDF', 'Testing Evidence', 'Research Notes', 'Other']
+        && isStringBounded(data.fileType, 1, 60)
+        && data.fileSize is number && data.fileSize >= 0 && data.fileSize <= 200000000
+        && isStringBounded(data.extractedSummary, 0, 20000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSystemProfile(data, projectId) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'archiveName', 'fileCount', 'totalSizeBytes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'archiveName', 'fileCount', 'totalSizeBytes', 'languages', 'frameworks', 'dependencies', 'modules', 'databaseTables', 'apiEndpoints', 'authSummary', 'rolesSummary', 'workflows', 'features', 'architectureNotes', 'createdAt', 'updatedAt'])
+        && data.ownerId == request.auth.uid
+        && data.projectId == projectId
+        && isStringBounded(data.archiveName, 1, 240)
+        && data.fileCount is number && data.fileCount >= 0 && data.fileCount <= 500000
+        && data.totalSizeBytes is number && data.totalSizeBytes >= 0 && data.totalSizeBytes <= 2000000000
+        && isOptionalList(data, 'languages', 60)
+        && isOptionalList(data, 'frameworks', 60)
+        && isOptionalList(data, 'dependencies', 150)
+        && isOptionalList(data, 'modules', 150)
+        && isOptionalList(data, 'databaseTables', 150)
+        && isOptionalList(data, 'apiEndpoints', 200)
+        && isOptionalString(data, 'authSummary', 8000)
+        && isOptionalString(data, 'rolesSummary', 8000)
+        && isOptionalList(data, 'workflows', 80)
+        && isOptionalList(data, 'features', 200)
+        && isOptionalString(data, 'architectureNotes', 12000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFormatProfile(data, projectId) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'sourceFileName', 'isScannedOcr', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'sourceFileName', 'isScannedOcr', 'paperSize', 'margins', 'fontFamily', 'fontSize', 'lineSpacing', 'paragraphSpacing', 'indentation', 'headingRules', 'chapterTitleRules', 'pageNumbering', 'headersFooters', 'captionRules', 'citationStyle', 'referenceRules', 'preliminaryPages', 'appendices', 'uncertainRules', 'discrepancies', 'createdAt', 'updatedAt'])
+        && data.ownerId == request.auth.uid
+        && data.projectId == projectId
+        && isStringBounded(data.sourceFileName, 1, 240)
+        && data.isScannedOcr is bool
+        && isOptionalString(data, 'paperSize', 160)
+        && isOptionalString(data, 'margins', 400)
+        && isOptionalString(data, 'fontFamily', 200)
+        && isOptionalString(data, 'fontSize', 160)
+        && isOptionalString(data, 'lineSpacing', 160)
+        && isOptionalString(data, 'paragraphSpacing', 240)
+        && isOptionalString(data, 'indentation', 240)
+        && isOptionalString(data, 'headingRules', 2000)
+        && isOptionalString(data, 'chapterTitleRules', 2000)
+        && isOptionalString(data, 'pageNumbering', 1000)
+        && isOptionalString(data, 'headersFooters', 1000)
+        && isOptionalString(data, 'captionRules', 1000)
+        && isOptionalString(data, 'citationStyle', 400)
+        && isOptionalString(data, 'referenceRules', 1500)
+        && isOptionalString(data, 'preliminaryPages', 1500)
+        && isOptionalString(data, 'appendices', 1500)
+        && isOptionalList(data, 'uncertainRules', 80)
+        && isOptionalList(data, 'discrepancies', 150)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidConsistencyCheck(data, projectId) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'summary', 'chapterScores', 'findings', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'summary', 'chapterScores', 'findings', 'createdAt', 'updatedAt'])
+        && data.ownerId == request.auth.uid
+        && data.projectId == projectId
+        && isStringBounded(data.summary, 0, 6000)
+        && data.chapterScores is list && data.chapterScores.size() <= 15
+        && data.findings is list && data.findings.size() <= 200
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEvaluation(data, projectId) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'overallScore', 'scores', 'evidenceSummary', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'overallScore', 'scores', 'evidenceSummary', 'createdAt', 'updatedAt'])
+        && data.ownerId == request.auth.uid
+        && data.projectId == projectId
+        && data.overallScore is number && data.overallScore >= 0 && data.overallScore <= 100
+        && data.scores is list && data.scores.size() <= 20
+        && isStringBounded(data.evidenceSummary, 0, 6000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWritingProfile(data, projectId) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'name', 'baseStyle', 'formality', 'sentenceLength', 'vocabularyComplexity', 'technicalTerminology', 'paragraphLength', 'perspective', 'isDefault', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'name', 'baseStyle', 'formality', 'sentenceLength', 'vocabularyComplexity', 'technicalTerminology', 'paragraphLength', 'perspective', 'notes', 'isDefault', 'createdAt', 'updatedAt'])
+        && data.ownerId == request.auth.uid
+        && data.projectId == projectId
+        && isStringBounded(data.name, 1, 120)
+        && data.baseStyle in ['Natural Writing', 'High School Level', 'College Level', 'Avoid Jargon', 'Simple English']
+        && data.formality in ['Casual', 'Balanced', 'Formal']
+        && data.sentenceLength in ['Short', 'Balanced', 'Detailed']
+        && data.vocabularyComplexity in ['Basic', 'Moderate', 'Advanced']
+        && data.technicalTerminology in ['Avoid', 'Explain', 'Allow']
+        && data.paragraphLength in ['Short', 'Medium', 'Long']
+        && data.perspective in ['First-person plural', 'Third-person', 'Neutral']
+        && isOptionalString(data, 'notes', 800)
+        && data.isDefault is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAiSuggestion(data, projectId) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'operation', 'styleName', 'originalText', 'suggestedText', 'explanation', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'chapterId', 'chapterTitle', 'operation', 'styleName', 'originalText', 'suggestedText', 'explanation', 'status', 'createdAt', 'updatedAt'])
+        && data.ownerId == request.auth.uid
+        && data.projectId == projectId
+        && isOptionalString(data, 'chapterId', 128)
+        && isOptionalString(data, 'chapterTitle', 200)
+        && isStringBounded(data.operation, 1, 80)
+        && isStringBounded(data.styleName, 1, 120)
+        && isStringBounded(data.originalText, 0, 40000)
+        && isStringBounded(data.suggestedText, 0, 40000)
+        && isStringBounded(data.explanation, 0, 6000)
+        && data.status in ['Pending Review', 'Approved', 'Rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDefenseSession(data, projectId) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'panelistRole', 'focusTopic', 'messages', 'averageScore', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'panelistRole', 'focusTopic', 'messages', 'averageScore', 'status', 'createdAt', 'updatedAt'])
+        && data.ownerId == request.auth.uid
+        && data.projectId == projectId
+        && data.panelistRole in ['General Panelist', 'Technical Panelist', 'Research Methodology Panelist', 'Database and Architecture Panelist', 'System Analyst Panelist', 'Critical Examiner']
+        && isStringBounded(data.focusTopic, 1, 200)
+        && data.messages is list && data.messages.size() <= 100
+        && data.averageScore is number && data.averageScore >= 0 && data.averageScore <= 100
+        && data.status in ['Active', 'Completed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFigurePrompt(data, projectId) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'figureNumber', 'title', 'diagramType', 'placement', 'promptText', 'mermaidSource', 'plantUmlSource', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'figureNumber', 'title', 'diagramType', 'placement', 'promptText', 'mermaidSource', 'plantUmlSource', 'components', 'visualStyle', 'createdAt', 'updatedAt'])
+        && data.ownerId == request.auth.uid
+        && data.projectId == projectId
+        && isStringBounded(data.figureNumber, 1, 40)
+        && isStringBounded(data.title, 1, 200)
+        && isStringBounded(data.diagramType, 1, 80)
+        && isStringBounded(data.placement, 0, 200)
+        && isStringBounded(data.promptText, 0, 20000)
+        && isStringBounded(data.mermaidSource, 0, 20000)
+        && isStringBounded(data.plantUmlSource, 0, 20000)
+        && isOptionalString(data, 'components', 6000)
+        && isOptionalString(data, 'visualStyle', 1000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTask(data, projectId) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'title', 'chapter', 'category', 'severity', 'status', 'sourceModule', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'title', 'description', 'chapter', 'category', 'severity', 'status', 'sourceModule', 'evidence', 'createdAt', 'updatedAt'])
+        && data.ownerId == request.auth.uid
+        && data.projectId == projectId
+        && isStringBounded(data.title, 1, 240)
+        && isOptionalString(data, 'description', 4000)
+        && isStringBounded(data.chapter, 1, 100)
+        && isStringBounded(data.category, 1, 80)
+        && data.severity in ['Low', 'Medium', 'High', 'Critical']
+        && data.status in ['Pending', 'In Progress', 'For Review', 'Resolved', 'Verified']
+        && isStringBounded(data.sourceModule, 1, 100)
+        && isOptionalString(data, 'evidence', 2000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReference(data, projectId) {
+      return data.keys().hasAll(['ownerId', 'projectId', 'type', 'title', 'authors', 'year', 'source', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'projectId', 'type', 'title', 'authors', 'year', 'source', 'volume', 'issue', 'pages', 'doi', 'url', 'notes', 'createdAt', 'updatedAt'])
+        && data.ownerId == request.auth.uid
+        && data.projectId == projectId
+        && data.type in ['Journal Article', 'Book', 'Conference Paper', 'Thesis', 'Website', 'Report', 'Standard']
+        && isStringBounded(data.title, 1, 400)
+        && isStringBounded(data.authors, 1, 500)
+        && isStringBounded(data.year, 1, 20)
+        && isStringBounded(data.source, 0, 300)
+        && isOptionalString(data, 'volume', 40)
+        && isOptionalString(data, 'issue', 40)
+        && isOptionalString(data, 'pages', 60)
+        && isOptionalString(data, 'doi', 180)
+        && isOptionalString(data, 'url', 500)
+        && isOptionalString(data, 'notes', 2000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Users collection (PII isolated to owner)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && userId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(userId) && userId == request.auth.uid
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(userId) && userId == request.auth.uid
+        && isValidUserProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'institution', 'department', 'defaultCitationStyle', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Research Projects root collection (strict owner isolation)
+    match /projects/{projectId} {
+      allow get: if isSignedIn() && isValidId(projectId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(projectId)
+        && isValidProject(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(projectId)
+        && existing().ownerId == request.auth.uid
+        && isValidProject(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subtitle', 'researchType', 'degreeProgram', 'institution', 'adviser', 'academicYear', 'status', 'citationStyle', 'customCitationNote', 'defaultWritingProfileId', 'abstract', 'problemStatement', 'objectives', 'scopeAndLimitations', 'targetWordCount', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(projectId) && existing().ownerId == request.auth.uid;
+
+      // Chapters
+      match /chapters/{chapterId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(chapterId) && existing().ownerId == request.auth.uid && ownsProject(projectId);
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid && ownsProject(projectId);
+        allow create: if isSignedIn() && isValidId(projectId) && isValidId(chapterId)
+          && isValidChapter(incoming(), projectId) && ownsProject(projectId)
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isSignedIn() && isValidId(projectId) && isValidId(chapterId)
+          && existing().ownerId == request.auth.uid && isValidChapter(incoming(), projectId) && ownsProject(projectId)
+          && incoming().ownerId == existing().ownerId && incoming().projectId == existing().projectId && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['order', 'code', 'title', 'contentHtml', 'plainText', 'wordCount', 'writingProfileOverrideId', 'status', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(projectId) && isValidId(chapterId) && existing().ownerId == request.auth.uid && ownsProject(projectId);
+      }
+
+      // Revisions (append-only version history)
+      match /revisions/{revisionId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(revisionId) && existing().ownerId == request.auth.uid && ownsProject(projectId);
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid && ownsProject(projectId);
+        allow create: if isSignedIn() && isValidId(projectId) && isValidId(revisionId)
+          && isValidRevision(incoming(), projectId) && ownsProject(projectId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(projectId) && isValidId(revisionId) && existing().ownerId == request.auth.uid && ownsProject(projectId);
+      }
+
+      // Document Library
+      match /documents/{docId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(docId) && existing().ownerId == request.auth.uid && ownsProject(projectId);
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid && ownsProject(projectId);
+        allow create: if isSignedIn() && isValidId(projectId) && isValidId(docId)
+          && isValidDocument(incoming(), projectId) && ownsProject(projectId)
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isSignedIn() && isValidId(projectId) && isValidId(docId)
+          && existing().ownerId == request.auth.uid && isValidDocument(incoming(), projectId) && ownsProject(projectId)
+          && incoming().ownerId == existing().ownerId && incoming().projectId == existing().projectId && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'extractedSummary', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(projectId) && isValidId(docId) && existing().ownerId == request.auth.uid && ownsProject(projectId);
+      }
+
+      // System Knowledge Profiles
+      match /systemProfiles/{profileId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(profileId) && existing().ownerId == request.auth.uid && ownsProject(projectId);
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid && ownsProject(projectId);
+        allow create: if isSignedIn() && isValidId(projectId) && isValidId(profileId)
+          && isValidSystemProfile(incoming(), projectId) && ownsProject(projectId)
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isSignedIn() && isValidId(projectId) && isValidId(profileId)
+          && existing().ownerId == request.auth.uid && isValidSystemProfile(incoming(), projectId) && ownsProject(projectId)
+          && incoming().ownerId == existing().ownerId && incoming().projectId == existing().projectId && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['features', 'architectureNotes', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(projectId) && isValidId(profileId) && existing().ownerId == request.auth.uid && ownsProject(projectId);
+      }
+
+      // Format Profiles
+      match /formatProfiles/{profileId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(profileId) && existing().ownerId == request.auth.uid && ownsProject(projectId);
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid && ownsProject(projectId);
+        allow create: if isSignedIn() && isValidId(projectId) && isValidId(profileId)
+          && isValidFormatProfile(incoming(), projectId) && ownsProject(projectId)
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isSignedIn() && isValidId(projectId) && isValidId(profileId)
+          && existing().ownerId == request.auth.uid && isValidFormatProfile(incoming(), projectId) && ownsProject(projectId)
+          && incoming().ownerId == existing().ownerId && incoming().projectId == existing().projectId && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['paperSize', 'margins', 'fontFamily', 'fontSize', 'lineSpacing', 'paragraphSpacing', 'indentation', 'headingRules', 'chapterTitleRules', 'pageNumbering', 'headersFooters', 'captionRules', 'citationStyle', 'referenceRules', 'preliminaryPages', 'appendices', 'uncertainRules', 'discrepancies', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(projectId) && isValidId(profileId) && existing().ownerId == request.auth.uid && ownsProject(projectId);
+      }
+
+      // Consistency Checks
+      match /consistencyChecks/{checkId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(checkId) && existing().ownerId == request.auth.uid && ownsProject(projectId);
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid && ownsProject(projectId);
+        allow create: if isSignedIn() && isValidId(projectId) && isValidId(checkId)
+          && isValidConsistencyCheck(incoming(), projectId) && ownsProject(projectId)
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(projectId) && isValidId(checkId) && existing().ownerId == request.auth.uid && ownsProject(projectId);
+      }
+
+      // Evaluation Snapshots
+      match /evaluations/{evalId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(evalId) && existing().ownerId == request.auth.uid && ownsProject(projectId);
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid && ownsProject(projectId);
+        allow create: if isSignedIn() && isValidId(projectId) && isValidId(evalId)
+          && isValidEvaluation(incoming(), projectId) && ownsProject(projectId)
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(projectId) && isValidId(evalId) && existing().ownerId == request.auth.uid && ownsProject(projectId);
+      }
+
+      // Writing Profiles
+      match /writingProfiles/{profileId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(profileId) && existing().ownerId == request.auth.uid && ownsProject(projectId);
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid && ownsProject(projectId);
+        allow create: if isSignedIn() && isValidId(projectId) && isValidId(profileId)
+          && isValidWritingProfile(incoming(), projectId) && ownsProject(projectId)
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isSignedIn() && isValidId(projectId) && isValidId(profileId)
+          && existing().ownerId == request.auth.uid && isValidWritingProfile(incoming(), projectId) && ownsProject(projectId)
+          && incoming().ownerId == existing().ownerId && incoming().projectId == existing().projectId && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'baseStyle', 'formality', 'sentenceLength', 'vocabularyComplexity', 'technicalTerminology', 'paragraphLength', 'perspective', 'notes', 'isDefault', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(projectId) && isValidId(profileId) && existing().ownerId == request.auth.uid && ownsProject(projectId);
+      }
+
+      // AI Suggestions
+      match /aiSuggestions/{suggestionId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(suggestionId) && existing().ownerId == request.auth.uid && ownsProject(projectId);
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid && ownsProject(projectId);
+        allow create: if isSignedIn() && isValidId(projectId) && isValidId(suggestionId)
+          && isValidAiSuggestion(incoming(), projectId) && ownsProject(projectId)
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isSignedIn() && isValidId(projectId) && isValidId(suggestionId)
+          && existing().ownerId == request.auth.uid && isValidAiSuggestion(incoming(), projectId) && ownsProject(projectId)
+          && incoming().ownerId == existing().ownerId && incoming().projectId == existing().projectId && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(projectId) && isValidId(suggestionId) && existing().ownerId == request.auth.uid && ownsProject(projectId);
+      }
+
+      // Defense Sessions
+      match /defenseSessions/{sessionId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(sessionId) && existing().ownerId == request.auth.uid && ownsProject(projectId);
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid && ownsProject(projectId);
+        allow create: if isSignedIn() && isValidId(projectId) && isValidId(sessionId)
+          && isValidDefenseSession(incoming(), projectId) && ownsProject(projectId)
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isSignedIn() && isValidId(projectId) && isValidId(sessionId)
+          && existing().ownerId == request.auth.uid && isValidDefenseSession(incoming(), projectId) && ownsProject(projectId)
+          && incoming().ownerId == existing().ownerId && incoming().projectId == existing().projectId && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['messages', 'averageScore', 'status', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(projectId) && isValidId(sessionId) && existing().ownerId == request.auth.uid && ownsProject(projectId);
+      }
+
+      // Figure Prompts
+      match /figurePrompts/{promptId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(promptId) && existing().ownerId == request.auth.uid && ownsProject(projectId);
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid && ownsProject(projectId);
+        allow create: if isSignedIn() && isValidId(projectId) && isValidId(promptId)
+          && isValidFigurePrompt(incoming(), projectId) && ownsProject(projectId)
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isSignedIn() && isValidId(projectId) && isValidId(promptId)
+          && existing().ownerId == request.auth.uid && isValidFigurePrompt(incoming(), projectId) && ownsProject(projectId)
+          && incoming().ownerId == existing().ownerId && incoming().projectId == existing().projectId && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['figureNumber', 'title', 'diagramType', 'placement', 'promptText', 'mermaidSource', 'plantUmlSource', 'components', 'visualStyle', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(projectId) && isValidId(promptId) && existing().ownerId == request.auth.uid && ownsProject(projectId);
+      }
+
+      // Improvement Tracker Tasks
+      match /tasks/{taskId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(taskId) && existing().ownerId == request.auth.uid && ownsProject(projectId);
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid && ownsProject(projectId);
+        allow create: if isSignedIn() && isValidId(projectId) && isValidId(taskId)
+          && isValidTask(incoming(), projectId) && ownsProject(projectId)
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isSignedIn() && isValidId(projectId) && isValidId(taskId)
+          && existing().ownerId == request.auth.uid && isValidTask(incoming(), projectId) && ownsProject(projectId)
+          && incoming().ownerId == existing().ownerId && incoming().projectId == existing().projectId && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'chapter', 'category', 'severity', 'status', 'evidence', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(projectId) && isValidId(taskId) && existing().ownerId == request.auth.uid && ownsProject(projectId);
+      }
+
+      // Citations & References
+      match /references/{refId} {
+        allow get: if isSignedIn() && isValidId(projectId) && isValidId(refId) && existing().ownerId == request.auth.uid && ownsProject(projectId);
+        allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid && ownsProject(projectId);
+        allow create: if isSignedIn() && isValidId(projectId) && isValidId(refId)
+          && isValidReference(incoming(), projectId) && ownsProject(projectId)
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isSignedIn() && isValidId(projectId) && isValidId(refId)
+          && existing().ownerId == request.auth.uid && isValidReference(incoming(), projectId) && ownsProject(projectId)
+          && incoming().ownerId == existing().ownerId && incoming().projectId == existing().projectId && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'title', 'authors', 'year', 'source', 'volume', 'issue', 'pages', 'doi', 'url', 'notes', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(projectId) && isValidId(refId) && existing().ownerId == request.auth.uid && ownsProject(projectId);
+      }
+    }
+  }
+}
